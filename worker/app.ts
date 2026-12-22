@@ -1,0 +1,286 @@
+import { Hono } from "hono";
+import { isImpossibleReason } from "../shared/types";
+import { adminAccess } from "./access";
+import { clientIp, ensureVoter, ipHash } from "./identity";
+import { HttpError, readJson, stringField, type AppEnv } from "./http";
+import { consumeRateLimit } from "./rate";
+import {
+  adminOverview,
+  approveProposal,
+  assertWritesOpen,
+  blindProposal,
+  createGuestbook,
+  createProposal,
+  guestbookRateRules,
+  listGuestbook,
+  listHall,
+  listHome,
+  markImpossible,
+  markShipped,
+  markWinner,
+  prepareDb,
+  proposalRateRules,
+  reportProposal,
+  reportRateRules,
+  restoreProposal,
+  setGuestbookHidden,
+  toggleVote,
+  updateSettings,
+  voteRateRules,
+  voterProposalIds,
+} from "./services";
+import { cleanLine } from "./text";
+import { verifyTurnstile } from "./turnstile";
+import { escapeXml, renderShareSvg } from "./og";
+import { getDb } from "./db/client";
+import { eq } from "drizzle-orm";
+import { adminAudit, proposals } from "./db/schema";
+
+async function auditRollover(env: { DB: D1Database }): Promise<void> {
+  await getDb(env.DB).insert(adminAudit).values({
+    action: "rollover",
+    targetId: null,
+    detail: "seed and week rollover",
+    createdAt: new Date().toISOString(),
+  });
+}
+
+const app = new Hono<AppEnv>();
+
+app.onError((err, c) => {
+  if (err instanceof HttpError) return c.json({ error: err.message, code: err.code }, err.status);
+  console.error(err);
+  return c.json({ error: "잠시 문제가 생겼어요.", code: "internal" }, 500);
+});
+
+app.notFound((c) => c.json({ error: "없는 주소예요.", code: "not_found" }, 404));
+
+app.use("*", async (c, next) => {
+  if (c.req.method === "GET" || c.req.method === "HEAD" || c.req.method === "OPTIONS") {
+    await next();
+    return;
+  }
+  if (!c.req.path.startsWith("/api/") || c.req.path.startsWith("/api/admin")) {
+    await next();
+    return;
+  }
+  await assertWritesOpen(c.env);
+  await next();
+});
+
+app.use("/api/admin/*", async (c, next) => {
+  if (!(await adminAccess(c)).ok) throw new HttpError(401, "관리자만 열 수 있어요.", "unauthorized");
+  await next();
+});
+
+const READ_TTL_SECONDS = 20;
+
+async function cachedRead(c: { req: { url: string }; env: { ENVIRONMENT?: string }; executionCtx: { waitUntil: (promise: Promise<unknown>) => void } }, load: () => Promise<unknown>) {
+  const fresh = async () => {
+    const data = await load();
+    return new Response(JSON.stringify(data), {
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": c.env.ENVIRONMENT === "production" ? `public, max-age=${READ_TTL_SECONDS}` : "no-store",
+      },
+    });
+  };
+  if (c.env.ENVIRONMENT !== "production" || typeof caches === "undefined") return fresh();
+  const cache = caches.default;
+  const key = new Request(c.req.url, { method: "GET" });
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const response = await fresh();
+  const copy = response.clone();
+  try {
+    c.executionCtx.waitUntil(cache.put(key, copy));
+  } catch {
+    await cache.put(key, copy);
+  }
+  return response;
+}
+
+app.get("/api/health", (c) => c.json({ ok: true }));
+
+app.get("/api/home", async (c) => {
+  const sort = c.req.query("sort") === "new" ? "new" : "votes";
+  return cachedRead(c, () => listHome(c.env, sort));
+});
+
+app.get("/api/me", async (c) => {
+  const voterHash = await ensureVoter(c);
+  c.header("Cache-Control", "no-store");
+  return c.json({ votes: await voterProposalIds(c.env, voterHash) });
+});
+
+app.get("/api/hall", async (c) => cachedRead(c, async () => ({ entries: await listHall(c.env) })));
+
+app.get("/api/guestbook", async (c) => cachedRead(c, async () => ({ entries: await listGuestbook(c.env, false) })));
+
+app.get("/api/og/:id", async (c) => {
+  const rows = await getDb(c.env.DB)
+    .select()
+    .from(proposals)
+    .where(eq(proposals.id, c.req.param("id")))
+    .limit(1);
+  const row = rows[0];
+  if (!row || row.status === "blinded" || row.status === "pending") {
+    return c.text("not found", 404);
+  }
+  return new Response(renderShareSvg(row.title, row.proposerName), {
+    headers: {
+      "content-type": "image/svg+xml; charset=utf-8",
+      "cache-control": "public, max-age=300",
+    },
+  });
+});
+
+app.post("/api/proposals", async (c) => {
+  const body = await readJson(c);
+  await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
+  const title = cleanLine(stringField(body, "title"), {
+    min: 2,
+    max: 40,
+    empty: "이번 주에 만들고 싶은 걸 적어 주세요.",
+    long: "제목은 40자 이하로 적어 주세요.",
+  });
+  const detail = cleanLine(stringField(body, "detail"), {
+    min: 0,
+    max: 140,
+    empty: "",
+    long: "설명은 140자 이하로 적어 주세요.",
+    optional: true,
+  });
+  const nickname = stringField(body, "proposerName").trim();
+  const proposerName = nickname
+    ? cleanLine(nickname, { min: 1, max: 16, empty: "닉네임을 입력해 주세요.", long: "닉네임은 16자 이하로 적어 주세요." })
+    : "익명";
+  await consumeRateLimit(getDb(c.env.DB), "proposal", await ipHash(c), proposalRateRules(new Date()));
+  const created = await createProposal(c.env, { title, detail, proposerName });
+  return c.json(created, 201);
+});
+
+app.post("/api/proposals/:id/vote", async (c) => {
+  const body = await readJson(c);
+  await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
+  await consumeRateLimit(getDb(c.env.DB), "vote", await ipHash(c), voteRateRules(new Date()));
+  const voterHash = await ensureVoter(c);
+  return c.json(await toggleVote(c.env, c.req.param("id"), voterHash));
+});
+
+app.post("/api/proposals/:id/report", async (c) => {
+  const body = await readJson(c);
+  await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
+  await consumeRateLimit(getDb(c.env.DB), "report", await ipHash(c), reportRateRules(new Date()));
+  const reporterHash = await ensureVoter(c);
+  return c.json(await reportProposal(c.env, c.req.param("id"), reporterHash, await ipHash(c)));
+});
+
+app.post("/api/guestbook", async (c) => {
+  const body = await readJson(c);
+  await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
+  const nicknameRaw = stringField(body, "nickname").trim();
+  const nickname = nicknameRaw
+    ? cleanLine(nicknameRaw, { min: 1, max: 12, empty: "닉네임을 입력해 주세요.", long: "닉네임은 12자 이하로 적어 주세요." })
+    : "익명";
+  const message = cleanLine(stringField(body, "message"), {
+    min: 1,
+    max: 40,
+    empty: "한 줄을 적어 주세요.",
+    long: "한 줄은 40자까지예요.",
+  });
+  await consumeRateLimit(getDb(c.env.DB), "guestbook", await ipHash(c), guestbookRateRules(new Date()));
+  return c.json({ entry: await createGuestbook(c.env, nickname, message) }, 201);
+});
+
+app.get("/api/admin/overview", async (c) => {
+  const access = await adminAccess(c);
+  return c.json(await adminOverview(c.env, access.devBypass));
+});
+
+app.post("/api/admin/rollover", async (c) => {
+  await prepareDb(c.env);
+  await auditRollover(c.env);
+  return c.json({ ok: true });
+});
+
+app.post("/api/admin/proposals/:id/impossible", async (c) => {
+  const body = await readJson(c);
+  const reason = body.reason;
+  if (!isImpossibleReason(reason)) throw new HttpError(400, "사유를 골라 주세요.", "reason_required");
+  const comment = cleanLine(stringField(body, "comment"), {
+    min: 2,
+    max: 80,
+    empty: "이유를 한 줄 적어 주세요.",
+    long: "이유는 80자 이하로 적어 주세요.",
+  });
+  return c.json({ proposal: await markImpossible(c.env, c.req.param("id"), reason, comment) });
+});
+
+app.post("/api/admin/proposals/:id/winner", async (c) => {
+  return c.json({ proposal: await markWinner(c.env, c.req.param("id")) });
+});
+
+app.post("/api/admin/proposals/:id/ship", async (c) => {
+  const body = await readJson(c);
+  const raw = stringField(body, "featureId").trim();
+  const featureId = raw ? raw : null;
+  if (featureId && !/^[\w-]{1,64}$/.test(featureId)) {
+    throw new HttpError(400, "기능 아이디 형식을 확인해 주세요.", "bad_feature");
+  }
+  return c.json({ proposal: await markShipped(c.env, c.req.param("id"), featureId) });
+});
+
+app.post("/api/admin/proposals/:id/restore", async (c) => {
+  return c.json({ proposal: await restoreProposal(c.env, c.req.param("id")) });
+});
+
+app.post("/api/admin/proposals/:id/approve", async (c) => {
+  return c.json({ proposal: await approveProposal(c.env, c.req.param("id")) });
+});
+
+app.post("/api/admin/proposals/:id/blind", async (c) => {
+  return c.json({ proposal: await blindProposal(c.env, c.req.param("id")) });
+});
+
+app.post("/api/admin/guestbook/:id", async (c) => {
+  const body = await readJson(c);
+  if (typeof body.hidden !== "boolean") throw new HttpError(400, "숨김 여부를 알려 주세요.", "invalid");
+  return c.json(await setGuestbookHidden(c.env, c.req.param("id"), body.hidden));
+});
+
+app.post("/api/admin/settings", async (c) => {
+  const body = await readJson(c);
+  const writesFrozen = typeof body.writesFrozen === "boolean" ? body.writesFrozen : undefined;
+  const requireApproval = typeof body.requireApproval === "boolean" ? body.requireApproval : undefined;
+  return c.json({ settings: await updateSettings(c.env, { writesFrozen, requireApproval }) });
+});
+
+export function renderSharePage(title: string, description: string, proposalId: string, origin: string): string {
+  const pageUrl = `${origin}/p/${proposalId}`;
+  const image = `${origin}/api/og/${encodeURIComponent(proposalId)}`;
+  const target = `${origin}/?highlight=${encodeURIComponent(proposalId)}`;
+  return `<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>${escapeXml(title)}</title>
+<meta name="description" content="${escapeXml(description)}" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="${escapeXml(title)}" />
+<meta property="og:description" content="${escapeXml(description)}" />
+<meta property="og:url" content="${escapeXml(pageUrl)}" />
+<meta property="og:image" content="${escapeXml(image)}" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="canonical" href="${escapeXml(target)}" />
+<meta http-equiv="refresh" content="0; url=${escapeXml(target)}" />
+</head>
+<body>
+<p><a href="${escapeXml(target)}">광장에서 이 제안 보기</a></p>
+</body>
+</html>`;
+}
+
+export default app;

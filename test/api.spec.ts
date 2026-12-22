@@ -1,0 +1,474 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it } from "vitest";
+import app from "../worker/app";
+import { getDb } from "../worker/db/client";
+import { proposals, weeks } from "../worker/db/schema";
+import type { MakeItPlzEnv } from "../worker/env";
+import { prepareDb } from "../worker/services";
+import { createD1 } from "./d1";
+
+interface Jar {
+  cookie?: string;
+}
+
+let env: MakeItPlzEnv;
+
+beforeEach(async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync("migrations/0001_init.sql", "utf8"));
+  sqlite.exec(readFileSync("migrations/0002_indexes.sql", "utf8"));
+  sqlite.exec(`INSERT INTO settings ("key", value) VALUES
+    ('writes_frozen', '0'),
+    ('require_approval', '0'),
+    ('candidates_seeded', '1');`);
+  env = {
+    DB: createD1(sqlite),
+    ENVIRONMENT: "development",
+    ADMIN_DEV_BYPASS: "1",
+    IP_HASH_SALT: "test-salt",
+  };
+  await prepareDb(env);
+});
+
+async function call(path: string, init: RequestInit = {}, jar: Jar = {}, customEnv: MakeItPlzEnv = env) {
+  const headers = new Headers(init.headers);
+  if (jar.cookie) headers.set("cookie", jar.cookie);
+  if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+  const url = path.startsWith("http") ? path : `http://127.0.0.1${path}`;
+  const response = await app.request(url, { ...init, headers }, customEnv);
+  const setCookie = response.headers.get("set-cookie");
+  if (setCookie) {
+    const match = setCookie.match(/mip_voter=[^;]+/);
+    if (match) jar.cookie = match[0];
+  }
+  const text = await response.text();
+  const json = text ? (JSON.parse(text) as Record<string, any>) : null;
+  return { status: response.status, json };
+}
+
+describe("proposals, votes, moderation, guestbook", () => {
+  it("creates a proposal and lists it on the plaza", async () => {
+    const created = await call("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify({ title: "점심 메뉴 룰렛", detail: "오늘 점심 고르기", proposerName: "테스터" }),
+    });
+    expect(created.status).toBe(201);
+    expect(created.json?.proposal.title).toBe("점심 메뉴 룰렛");
+    expect(created.json?.proposal.status).toBe("voting");
+
+    const home = await call("/api/home");
+    expect(home.status).toBe(200);
+    expect(home.json?.proposals.some((item: { title: string }) => item.title === "점심 메뉴 룰렛")).toBe(true);
+  });
+
+  it("rejects links and a second proposal inside ten minutes", async () => {
+    const blocked = await call("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify({ title: "보러 가세요 https://example.com" }),
+    });
+    expect(blocked.status).toBe(400);
+    expect(blocked.json?.code).toBe("url_blocked");
+
+    const first = await call("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify({ title: "첫 제안입니다" }),
+    });
+    expect(first.status).toBe(201);
+    const second = await call("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify({ title: "둘째 제안입니다" }),
+    });
+    expect(second.status).toBe(429);
+    expect(second.json?.code).toBe("rate_limited");
+  });
+
+  it("toggles a vote without counting the same person twice", async () => {
+    const created = await call("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify({ title: "무한 뽁뽁이" }),
+    });
+    const id = created.json?.proposal.id as string;
+    const jar: Jar = {};
+    const first = await call(`/api/proposals/${id}/vote`, { method: "POST", body: "{}" }, jar);
+    expect(first.json).toMatchObject({ voted: true, voteCount: 1 });
+    const second = await call(`/api/proposals/${id}/vote`, { method: "POST", body: "{}" }, jar);
+    expect(second.json).toMatchObject({ voted: false, voteCount: 0 });
+    const third = await call(`/api/proposals/${id}/vote`, { method: "POST", body: "{}" }, jar);
+    expect(third.json).toMatchObject({ voted: true, voteCount: 1 });
+
+    const other: Jar = {};
+    const otherVote = await call(`/api/proposals/${id}/vote`, { method: "POST", body: "{}" }, other);
+    expect(otherVote.json).toMatchObject({ voted: true, voteCount: 2 });
+  });
+
+  it("requires a reason to mark 구현 불가 and then blocks votes", async () => {
+    const created = await call("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify({ title: "유료 API 대시보드" }),
+    });
+    const id = created.json?.proposal.id as string;
+    const missing = await call(`/api/admin/proposals/${id}/impossible`, { method: "POST", body: "{}" });
+    expect(missing.status).toBe(400);
+    expect(missing.json?.code).toBe("reason_required");
+
+    const marked = await call(`/api/admin/proposals/${id}/impossible`, {
+      method: "POST",
+      body: JSON.stringify({ reason: "paid", comment: "유료 API라 이번 주엔 어려워요" }),
+    });
+    expect(marked.status).toBe(200);
+    expect(marked.json?.proposal.status).toBe("impossible");
+    expect(marked.json?.proposal.impossibleReason).toBe("paid");
+
+    const home = await call("/api/home");
+    expect(home.json?.proposals.some((item: { id: string }) => item.id === id)).toBe(false);
+    expect(home.json?.excluded.some((item: { id: string }) => item.id === id)).toBe(true);
+
+    const vote = await call(`/api/proposals/${id}/vote`, { method: "POST", body: "{}" }, {});
+    expect(vote.status).toBe(409);
+  });
+
+  it("posts and lists a one-line guestbook entry", async () => {
+    const tooLong = await call("/api/guestbook", {
+      method: "POST",
+      body: JSON.stringify({ message: "가".repeat(41) }),
+    });
+    expect(tooLong.status).toBe(400);
+    const linked = await call("/api/guestbook", {
+      method: "POST",
+      body: JSON.stringify({ nickname: "손님", message: "see example.com please" }),
+    });
+    expect(linked.status).toBe(400);
+    expect(linked.json?.code).toBe("url_blocked");
+
+    const posted = await call("/api/guestbook", {
+      method: "POST",
+      body: JSON.stringify({ nickname: "손님", message: "일요일에 봐요" }),
+    });
+    expect(posted.status).toBe(201);
+    const list = await call("/api/guestbook");
+    expect(list.json?.entries.some((entry: { message: string }) => entry.message === "일요일에 봐요")).toBe(true);
+
+    const id = posted.json?.entry.id as string;
+    const hidden = await call(`/api/admin/guestbook/${id}`, {
+      method: "POST",
+      body: JSON.stringify({ hidden: true }),
+    });
+    expect(hidden.status).toBe(200);
+    const after = await call("/api/guestbook");
+    expect(after.json?.entries.some((entry: { id: string }) => entry.id === id)).toBe(false);
+  });
+
+  it("rejects spoofed Access headers and accepts ADMIN_TOKEN", async () => {
+    const prod: MakeItPlzEnv = {
+      ...env,
+      ENVIRONMENT: "production",
+      ADMIN_DEV_BYPASS: "1",
+      ADMIN_TOKEN: "correct-admin-token",
+      IP_HASH_SALT: "prod-salt",
+      TURNSTILE_SECRET_KEY: "test-secret",
+    };
+    const denied = await call("http://makeitplz.pages.dev/api/admin/overview", {}, {}, prod);
+    expect(denied.status).toBe(401);
+
+    const spoofed = await call(
+      "http://makeitplz.pages.dev/api/admin/overview",
+      {
+        headers: {
+          "Cf-Access-Authenticated-User-Email": "dev@makeitplz.dev",
+          "Cf-Access-Jwt-Assertion": "test-jwt",
+        },
+      },
+      {},
+      prod,
+    );
+    expect(spoofed.status).toBe(401);
+
+    const wrong = await call(
+      "http://makeitplz.pages.dev/api/admin/overview",
+      { headers: { Authorization: "Bearer wrong-token" } },
+      {},
+      prod,
+    );
+    expect(wrong.status).toBe(401);
+
+    const allowed = await call(
+      "http://makeitplz.pages.dev/api/admin/overview",
+      { headers: { Authorization: "Bearer correct-admin-token" } },
+      {},
+      prod,
+    );
+    expect(allowed.status).toBe(200);
+
+    const custom = await call(
+      "http://makeitplz.pages.dev/api/admin/overview",
+      { headers: { "X-Admin-Token": "correct-admin-token" } },
+      {},
+      prod,
+    );
+    expect(custom.status).toBe(200);
+  });
+
+  it("does not honor ADMIN_DEV_BYPASS unless ENVIRONMENT is development", async () => {
+    const unset: MakeItPlzEnv = { ...env, ENVIRONMENT: undefined, ADMIN_DEV_BYPASS: "1" };
+    const denied = await call("/api/admin/overview", {}, {}, unset);
+    expect(denied.status).toBe(401);
+  });
+
+  it("freezes public writes from the admin switch", async () => {
+    const frozen = await call("/api/admin/settings", {
+      method: "POST",
+      body: JSON.stringify({ writesFrozen: true }),
+    });
+    expect(frozen.status).toBe(200);
+    const blocked = await call("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify({ title: "얼어 있는 제안" }),
+    });
+    expect(blocked.status).toBe(403);
+    expect(blocked.json?.code).toBe("writes_frozen");
+  });
+
+  it("does not auto-blind when four reports share one IP", async () => {
+    const created = await call("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify({ title: "같은 IP 신고" }),
+    });
+    const id = created.json?.proposal.id as string;
+    for (let index = 0; index < 4; index += 1) {
+      const report = await call(
+        `/api/proposals/${id}/report`,
+        { method: "POST", body: "{}", headers: { "CF-Connecting-IP": "203.0.113.10" } },
+        {},
+      );
+      expect(report.status).toBe(200);
+      expect(report.json?.blinded).toBe(false);
+    }
+    const home = await call("/api/home");
+    expect(home.json?.proposals.some((item: { id: string }) => item.id === id)).toBe(true);
+  });
+
+  it("blinds a proposal after four reports from distinct IPs", async () => {
+    const created = await call("/api/proposals", {
+      method: "POST",
+      body: JSON.stringify({ title: "신고 대상 제안" }),
+    });
+    const id = created.json?.proposal.id as string;
+    let lastBlinded = false;
+    for (let index = 0; index < 4; index += 1) {
+      const report = await call(
+        `/api/proposals/${id}/report`,
+        { method: "POST", body: "{}", headers: { "CF-Connecting-IP": `203.0.113.${20 + index}` } },
+        {},
+      );
+      expect(report.status).toBe(200);
+      lastBlinded = Boolean(report.json?.blinded);
+    }
+    expect(lastBlinded).toBe(true);
+    const home = await call("/api/home");
+    expect(home.json?.proposals.some((item: { id: string }) => item.id === id)).toBe(false);
+    expect(home.json?.excluded.some((item: { id: string }) => item.id === id)).toBe(false);
+  });
+
+  it("rejects a duplicate normalized title in the same week", async () => {
+    const first = await call("/api/proposals", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.1" },
+      body: JSON.stringify({ title: "점심  메뉴" }),
+    });
+    expect(first.status).toBe(201);
+    const duplicate = await call("/api/proposals", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.2" },
+      body: JSON.stringify({ title: "점심 메뉴" }),
+    });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.json?.code).toBe("duplicate_title");
+  });
+
+  it("fails closed when Turnstile secret is missing outside development", async () => {
+    const prod: MakeItPlzEnv = { ...env, ENVIRONMENT: "production", IP_HASH_SALT: "prod-salt" };
+    const blocked = await call(
+      "/api/proposals",
+      { method: "POST", body: JSON.stringify({ title: "시크릿 없는 제안" }) },
+      {},
+      prod,
+    );
+    expect(blocked.status).toBe(503);
+    expect(blocked.json?.code).toBe("turnstile_unconfigured");
+
+    const unset: MakeItPlzEnv = { ...env, ENVIRONMENT: undefined, IP_HASH_SALT: "prod-salt" };
+    const alsoBlocked = await call(
+      "/api/proposals",
+      { method: "POST", body: JSON.stringify({ title: "환경 없는 제안" }) },
+      {},
+      unset,
+    );
+    expect(alsoBlocked.status).toBe(503);
+    expect(alsoBlocked.json?.code).toBe("turnstile_unconfigured");
+  });
+
+  it("fails closed when IP_HASH_SALT is missing outside development", async () => {
+    const prod: MakeItPlzEnv = { ...env, ENVIRONMENT: "production", IP_HASH_SALT: undefined };
+    const blocked = await call("/api/me", {}, {}, prod);
+    expect(blocked.status).toBe(500);
+    expect(blocked.json?.code).toBe("misconfigured");
+  });
+
+  it("rejects a Turnstile hostname mismatch when a hostname is configured", async () => {
+    const secured: MakeItPlzEnv = { ...env, TURNSTILE_SECRET_KEY: "test-secret", TURNSTILE_HOSTNAME: "makeitplz.pages.dev" };
+    const realFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => new Response(JSON.stringify({ success: true, hostname: "evil.example" }), { status: 200 });
+      const failed = await call(
+        "/api/proposals",
+        { method: "POST", body: JSON.stringify({ title: "호스트 불일치", turnstileToken: "ok" }) },
+        {},
+        secured,
+      );
+      expect(failed.status).toBe(400);
+      expect(failed.json?.code).toBe("turnstile_failed");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("carries last week's 2nd and 3rd into the next week at zero votes", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2000-01-03",
+      label: "2000.01.03 주",
+      startsAt: "2000-01-02T15:00:00.000Z",
+      voteDeadlineAt: "2000-01-07T14:59:59.000Z",
+      shipsAt: "2000-01-09T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      { id: "old-a", weekId: "2000-01-03", title: "1등 아이디어", titleNorm: "1등 아이디어", detail: "", proposerName: "가", status: "voting", voteCount: 10, carryCount: 0, reportCount: 0, createdAt: "2000-01-03T01:00:00.000Z" },
+      { id: "old-b", weekId: "2000-01-03", title: "2등 아이디어", titleNorm: "2등 아이디어", detail: "", proposerName: "나", status: "voting", voteCount: 7, carryCount: 0, reportCount: 0, createdAt: "2000-01-03T02:00:00.000Z" },
+      { id: "old-c", weekId: "2000-01-03", title: "3등 아이디어", titleNorm: "3등 아이디어", detail: "", proposerName: "다", status: "voting", voteCount: 3, carryCount: 0, reportCount: 0, createdAt: "2000-01-03T03:00:00.000Z" },
+      { id: "old-d", weekId: "2000-01-03", title: "4등 아이디어", titleNorm: "4등 아이디어", detail: "", proposerName: "라", status: "voting", voteCount: 1, carryCount: 0, reportCount: 0, createdAt: "2000-01-03T04:00:00.000Z" },
+    ]);
+    const before = await call("/api/home");
+    expect(before.status).toBe(200);
+    const untouched = await db.select().from(proposals).where(eq(proposals.id, "old-a"));
+    expect(untouched[0]?.status).toBe("voting");
+
+    const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(rolled.status).toBe(200);
+    const winner = await db.select().from(proposals).where(eq(proposals.id, "old-a"));
+    expect(winner[0]?.status).toBe("winner");
+    const carried = await db.select().from(proposals).where(eq(proposals.weekId, "2000-01-10"));
+    expect(carried.map((row) => row.title).sort()).toEqual(["2등 아이디어", "3등 아이디어"]);
+    expect(carried.every((row) => row.voteCount === 0 && row.carryCount === 1)).toBe(true);
+    expect(carried.map((row) => row.carryRank).sort()).toEqual([2, 3]);
+  });
+
+  it("enforces turnstile when a secret is configured", async () => {
+    const secured: MakeItPlzEnv = { ...env, TURNSTILE_SECRET_KEY: "test-secret" };
+    const missing = await call("/api/proposals", { method: "POST", body: JSON.stringify({ title: "캡차 없는 제안" }) }, {}, secured);
+    expect(missing.status).toBe(400);
+    expect(missing.json?.code).toBe("turnstile_required");
+
+    const realFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => new Response(JSON.stringify({ success: false }), { status: 200 });
+      const failed = await call(
+        "/api/proposals",
+        { method: "POST", body: JSON.stringify({ title: "캡차 실패 제안", turnstileToken: "bad" }) },
+        {},
+        secured,
+      );
+      expect(failed.status).toBe(400);
+      expect(failed.json?.code).toBe("turnstile_failed");
+
+      globalThis.fetch = async () => new Response(JSON.stringify({ success: true }), { status: 200 });
+      const passed = await call(
+        "/api/proposals",
+        { method: "POST", body: JSON.stringify({ title: "캡차 통과 제안", turnstileToken: "ok" }) },
+        {},
+        secured,
+      );
+      expect(passed.status).toBe(201);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("accepts a signed Access JWT and rejects the wrong audience", async () => {
+    const pair = (await crypto.subtle.generateKey(
+      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    const encode = (value: unknown) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const sign = async (aud: string) => {
+      const header = encode({ alg: "RS256", kid: "test-key" });
+      const payload = encode({ aud, exp: Math.floor(Date.now() / 1000) + 600, email: "dev@makeitplz.dev" });
+      const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, new TextEncoder().encode(`${header}.${payload}`));
+      return `${header}.${payload}.${Buffer.from(signature).toString("base64url")}`;
+    };
+    const prod: MakeItPlzEnv = {
+      ...env,
+      ENVIRONMENT: "production",
+      IP_HASH_SALT: "prod-salt",
+      CF_ACCESS_TEAM_DOMAIN: "makeitplz-test",
+      CF_ACCESS_AUD: "expected-aud",
+    };
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/cdn-cgi/access/certs")) {
+        return new Response(JSON.stringify({ keys: [{ ...jwk, kid: "test-key", alg: "RS256" }] }), { status: 200 });
+      }
+      return realFetch(input);
+    };
+    try {
+      const good = await call(
+        "http://makeitplz.pages.dev/api/admin/overview",
+        { headers: { "Cf-Access-Jwt-Assertion": await sign("expected-aud") } },
+        {},
+        prod,
+      );
+      expect(good.status).toBe(200);
+      const bad = await call(
+        "http://makeitplz.pages.dev/api/admin/overview",
+        { headers: { "Cf-Access-Jwt-Assertion": await sign("other-aud") } },
+        {},
+        prod,
+      );
+      expect(bad.status).toBe(401);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("ships week 0 features into the hall and keeps the seed file in sync", () => {
+    const sql = readFileSync("seed/week0.sql", "utf8");
+    expect(sql).toContain("seed-pomodoro");
+    expect(sql).toContain("seed-pixel-pet");
+    expect(sql).toContain("seed-guestbook");
+  });
+});
+
+describe("migration 0002", () => {
+  it("dedupes existing titles before creating the unique index", () => {
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(readFileSync("migrations/0001_init.sql", "utf8"));
+    sqlite.exec(`INSERT INTO proposals (
+      id, week_id, title, detail, proposer_name, status, vote_count, carry_count, report_count, created_at
+    ) VALUES
+      ('dup-a', '2026-12-21', '같은 제목', '', '가', 'voting', 0, 0, 0, '2026-12-21T00:00:00.000Z'),
+      ('dup-b', '2026-12-21', '같은 제목', '', '나', 'voting', 0, 0, 0, '2026-12-21T00:01:00.000Z');`);
+    sqlite.exec(readFileSync("migrations/0002_indexes.sql", "utf8"));
+    const rows = sqlite.prepare("SELECT id, title_norm FROM proposals ORDER BY id").all() as { id: string; title_norm: string }[];
+    expect(rows).toEqual([
+      { id: "dup-a", title_norm: "같은 제목" },
+      { id: "dup-b", title_norm: "같은 제목#dup-b" },
+    ]);
+  });
+});
