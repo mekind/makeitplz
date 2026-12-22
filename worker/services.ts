@@ -1,0 +1,574 @@
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { isImpossibleReason, type FeatureCategory, type HallEntry, type ImpossibleReasonId, type ProposalAdmin, type ProposalStatus, type ProposalView, type PublicSettings, type WeekView } from "../shared/types";
+import { currentWeek, kstDayStartIso, submissionWeek, weekFromMondayId, shiftWeekId } from "../shared/week";
+import type { AppDb } from "./db/client";
+import { getDb } from "./db/client";
+import { adminAudit, guestbook, proposals, reports, settings, votes, weeks } from "./db/schema";
+import type { MakeItPlzEnv } from "./env";
+import { HttpError } from "./http";
+import { LAUNCH_CANDIDATES, WEEK0, WEEK0_FEATURES } from "./seed/data";
+import { normalizeTitle } from "./text";
+
+type ProposalRow = typeof proposals.$inferSelect;
+const BLIND_AT = 4;
+const HOME_LIMIT = 50;
+const HALL_LIMIT = 100;
+
+async function getSetting(db: AppDb, key: string): Promise<string | null> {
+  const rows = await db.select().from(settings).where(eq(settings.key, key)).limit(1);
+  return rows[0]?.value ?? null;
+}
+
+async function setSetting(db: AppDb, key: string, value: string): Promise<void> {
+  await db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
+}
+
+async function ensureSettings(db: AppDb): Promise<void> {
+  for (const [key, value] of [
+    ["writes_frozen", "0"],
+    ["require_approval", "0"],
+    ["candidates_seeded", "0"],
+  ] as const) {
+    if ((await getSetting(db, key)) === null) await setSetting(db, key, value);
+  }
+}
+
+export async function readSettings(db: AppDb): Promise<PublicSettings> {
+  return {
+    writesFrozen: (await getSetting(db, "writes_frozen")) === "1",
+    requireApproval: (await getSetting(db, "require_approval")) === "1",
+  };
+}
+
+async function ensureWeekRow(db: AppDb, week: WeekView): Promise<void> {
+  await db
+    .insert(weeks)
+    .values({
+      id: week.id,
+      label: week.label,
+      startsAt: week.startsAt,
+      voteDeadlineAt: week.voteDeadlineAt,
+      shipsAt: week.shipsAt,
+      carryProcessed: 0,
+      finalized: 0,
+    })
+    .onConflictDoNothing();
+}
+
+async function ensureWeek0(db: AppDb): Promise<void> {
+  await db
+    .insert(weeks)
+    .values({
+      id: WEEK0.id,
+      label: WEEK0.label,
+      startsAt: WEEK0.startsAt,
+      voteDeadlineAt: WEEK0.voteDeadlineAt,
+      shipsAt: WEEK0.shipsAt,
+      carryProcessed: 1,
+      finalized: 1,
+    })
+    .onConflictDoNothing();
+  for (const feature of WEEK0_FEATURES) {
+    await db
+      .insert(proposals)
+      .values({
+        id: feature.id,
+        weekId: WEEK0.id,
+        title: feature.title,
+        titleNorm: normalizeTitle(feature.title),
+        detail: feature.detail,
+        proposerName: feature.proposerName,
+        status: "shipped",
+        voteCount: feature.voteCount,
+        carryCount: 0,
+        reportCount: 0,
+        category: feature.category,
+        featureId: feature.featureId,
+        createdAt: feature.createdAt,
+        shippedAt: WEEK0.shipsAt,
+      })
+      .onConflictDoNothing();
+  }
+}
+
+async function seedCandidates(db: AppDb, now: Date): Promise<void> {
+  if ((await getSetting(db, "candidates_seeded")) === "1") return;
+  const week = currentWeek(now);
+  await ensureWeekRow(db, week);
+  const base = Date.parse("2026-12-21T00:10:00.000Z");
+  for (const [index, item] of LAUNCH_CANDIDATES.entries()) {
+    await db
+      .insert(proposals)
+      .values({
+        id: item.id,
+        weekId: week.id,
+        title: item.title,
+        titleNorm: normalizeTitle(item.title),
+        detail: item.detail,
+        proposerName: item.proposerName,
+        status: "voting",
+        voteCount: 0,
+        carryCount: 0,
+        reportCount: 0,
+        category: item.category,
+        createdAt: new Date(base + index * 60_000).toISOString(),
+      })
+      .onConflictDoNothing();
+  }
+  await setSetting(db, "candidates_seeded", "1");
+}
+
+async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<void> {
+  const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
+  const ranked = rows
+    .filter((row) => row.status === "voting" || row.status === "winner")
+    .sort((a, b) => b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt));
+  const existingWinner = ranked.find((row) => row.status === "winner");
+  const winner = existingWinner ?? ranked[0];
+  if (winner && winner.status !== "winner") {
+    await db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, winner.id));
+  }
+  const nextId = shiftWeekId(week.id, 7);
+  await ensureWeekRow(db, weekFromMondayId(nextId));
+  const carry = ranked.filter((row) => row.id !== winner?.id && row.carryCount < 2).slice(0, 2);
+  for (const [index, row] of carry.entries()) {
+    await db
+      .insert(proposals)
+      .values({
+        id: crypto.randomUUID(),
+        weekId: nextId,
+        title: row.title,
+        titleNorm: row.titleNorm || normalizeTitle(row.title),
+        detail: row.detail,
+        proposerName: row.proposerName,
+        status: "voting",
+        voteCount: 0,
+        carryCount: row.carryCount + 1,
+        carryRank: index + 2,
+        reportCount: 0,
+        category: row.category,
+        sourceProposalId: row.id,
+        createdAt: new Date().toISOString(),
+      })
+      .onConflictDoNothing();
+  }
+  await db.update(weeks).set({ carryProcessed: 1, finalized: 1 }).where(eq(weeks.id, week.id));
+}
+
+async function carryDueWeeks(db: AppDb, now: Date): Promise<void> {
+  const due = await db.select().from(weeks).where(eq(weeks.carryProcessed, 0));
+  for (const week of due) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(week.id)) continue;
+    if (now.getTime() <= Date.parse(week.voteDeadlineAt)) continue;
+    await carryWeek(db, week);
+  }
+}
+
+/** 시드, 주차 생성, 이월. 공개 읽기 경로에서는 호출하지 않습니다. */
+export async function prepareDb(env: MakeItPlzEnv, now = new Date()): Promise<AppDb> {
+  const db = getDb(env.DB);
+  await ensureSettings(db);
+  await ensureWeek0(db);
+  await ensureWeekRow(db, currentWeek(now));
+  await carryDueWeeks(db, now);
+  await seedCandidates(db, now);
+  return db;
+}
+
+export async function assertWritesOpen(env: MakeItPlzEnv): Promise<void> {
+  const flag = await getSetting(getDb(env.DB), "writes_frozen");
+  if (flag === "1") throw new HttpError(403, "지금은 제안과 투표를 잠시 멈춰 두었어요.", "writes_frozen");
+}
+
+function asStatus(value: string): ProposalStatus {
+  if (value === "pending" || value === "voting" || value === "winner" || value === "shipped" || value === "impossible" || value === "blinded") {
+    return value;
+  }
+  return "voting";
+}
+
+function asCategory(value: string | null): FeatureCategory | null {
+  if (value === "util" || value === "toy" || value === "community" || value === "theme") return value;
+  return null;
+}
+
+function asReason(value: string | null): ImpossibleReasonId | null {
+  return isImpossibleReason(value) ? value : null;
+}
+
+export function toPublic(row: ProposalRow): ProposalView {
+  return {
+    id: row.id,
+    weekId: row.weekId,
+    title: row.title,
+    detail: row.detail,
+    proposerName: row.proposerName,
+    status: asStatus(row.status),
+    impossibleReason: asReason(row.impossibleReason),
+    impossibleComment: row.impossibleComment,
+    voteCount: row.voteCount,
+    carryCount: row.carryCount,
+    carryRank: row.carryRank,
+    category: asCategory(row.category),
+    featureId: row.featureId,
+    shippedAt: row.shippedAt,
+    createdAt: row.createdAt,
+  };
+}
+
+function toAdmin(row: ProposalRow): ProposalAdmin {
+  return { ...toPublic(row), reportCount: row.reportCount };
+}
+
+async function mustProposal(db: AppDb, id: string): Promise<ProposalRow> {
+  const rows = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
+  const row = rows[0];
+  if (!row) throw new HttpError(404, "제안을 찾지 못했어요.", "not_found");
+  return row;
+}
+
+async function audit(db: AppDb, action: string, targetId: string | null, detail: string): Promise<void> {
+  await db.insert(adminAudit).values({
+    action,
+    targetId,
+    detail,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+function isUniqueConflict(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current; depth += 1) {
+    const message = current instanceof Error ? current.message : String(current);
+    if (message.includes("UNIQUE") || message.includes("unique")) return true;
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return false;
+}
+
+export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = new Date()) {
+  const db = getDb(env.DB);
+  const week = currentWeek(now);
+  const submission = submissionWeek(now);
+  const activeOrder = sort === "new" ? [desc(proposals.createdAt)] : [desc(proposals.voteCount), asc(proposals.createdAt)];
+  const [active, excluded, prefs] = await Promise.all([
+    db
+      .select()
+      .from(proposals)
+      .where(and(eq(proposals.weekId, week.id), inArray(proposals.status, ["voting", "winner", "shipped"])))
+      .orderBy(...activeOrder)
+      .limit(HOME_LIMIT),
+    db
+      .select()
+      .from(proposals)
+      .where(and(eq(proposals.weekId, week.id), eq(proposals.status, "impossible")))
+      .orderBy(desc(proposals.createdAt))
+      .limit(HOME_LIMIT),
+    readSettings(db),
+  ]);
+  return {
+    week,
+    submission: { weekId: submission.id, label: submission.label, queued: submission.id !== week.id },
+    proposals: active.map(toPublic),
+    excluded: excluded.map(toPublic),
+    settings: prefs,
+    turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
+  };
+}
+
+export async function createProposal(
+  env: MakeItPlzEnv,
+  input: { title: string; detail: string; proposerName: string },
+  now = new Date(),
+) {
+  const db = getDb(env.DB);
+  const prefs = await readSettings(db);
+  const target = submissionWeek(now);
+  await ensureWeekRow(db, target);
+  const status = prefs.requireApproval ? "pending" : "voting";
+  const id = crypto.randomUUID();
+  try {
+    await db.insert(proposals).values({
+      id,
+      weekId: target.id,
+      title: input.title,
+      titleNorm: normalizeTitle(input.title),
+      detail: input.detail,
+      proposerName: input.proposerName,
+      status,
+      voteCount: 0,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: now.toISOString(),
+    });
+  } catch (error) {
+    if (isUniqueConflict(error)) throw new HttpError(409, "이번 주에 같은 제목이 이미 있어요.", "duplicate_title");
+    throw error;
+  }
+  const row = await mustProposal(db, id);
+  return {
+    proposal: toPublic(row),
+    pending: status === "pending",
+    queued: target.id !== currentWeek(now).id,
+  };
+}
+
+export async function toggleVote(env: MakeItPlzEnv, proposalId: string, voterHash: string, now = new Date()) {
+  const db = getDb(env.DB);
+  const proposal = await mustProposal(db, proposalId);
+  const week = currentWeek(now);
+  if (proposal.weekId !== week.id) throw new HttpError(409, "이번 주 제안이 아니에요.", "wrong_week");
+  if (!week.voteOpen) throw new HttpError(409, "이번 주 투표가 마감됐어요.", "vote_closed");
+  if (proposal.status !== "voting") throw new HttpError(409, "지금은 투표할 수 없어요.", "not_voting");
+  const existing = await db
+    .select()
+    .from(votes)
+    .where(and(eq(votes.proposalId, proposalId), eq(votes.voterHash, voterHash)))
+    .limit(1);
+  if (existing[0]) {
+    await db.delete(votes).where(and(eq(votes.proposalId, proposalId), eq(votes.voterHash, voterHash)));
+  } else {
+    await db
+      .insert(votes)
+      .values({ proposalId, voterHash, createdAt: now.toISOString() })
+      .onConflictDoNothing();
+  }
+  const counted = await db.select({ n: count() }).from(votes).where(eq(votes.proposalId, proposalId));
+  const voteCount = Number(counted[0]?.n ?? 0);
+  await db.update(proposals).set({ voteCount }).where(eq(proposals.id, proposalId));
+  return { voted: !existing[0], voteCount };
+}
+
+export async function reportProposal(
+  env: MakeItPlzEnv,
+  proposalId: string,
+  reporterHash: string,
+  reporterIpHash: string,
+  now = new Date(),
+) {
+  const db = getDb(env.DB);
+  const proposal = await mustProposal(db, proposalId);
+  if (proposal.status === "blinded") return { already: true, blinded: true, reportCount: proposal.reportCount };
+  const existing = await db
+    .select()
+    .from(reports)
+    .where(and(eq(reports.proposalId, proposalId), eq(reports.reporterHash, reporterHash)))
+    .limit(1);
+  if (existing[0]) return { already: true, blinded: false, reportCount: proposal.reportCount };
+  await db
+    .insert(reports)
+    .values({ proposalId, reporterHash, ipHash: reporterIpHash, createdAt: now.toISOString() })
+    .onConflictDoNothing();
+  const counted = await db.select({ n: count() }).from(reports).where(eq(reports.proposalId, proposalId));
+  const distinctIps = await db
+    .select({ n: sql<number>`count(distinct ${reports.ipHash})` })
+    .from(reports)
+    .where(eq(reports.proposalId, proposalId));
+  const reportCount = Number(counted[0]?.n ?? 0);
+  const ipCount = Number(distinctIps[0]?.n ?? 0);
+  const blind = reportCount >= BLIND_AT && ipCount >= BLIND_AT && (proposal.status === "voting" || proposal.status === "pending");
+  await db
+    .update(proposals)
+    .set({ reportCount, status: blind ? "blinded" : proposal.status })
+    .where(eq(proposals.id, proposalId));
+  return { already: false, blinded: blind, reportCount };
+}
+
+export async function voterProposalIds(env: MakeItPlzEnv, voterHash: string): Promise<string[]> {
+  const db = getDb(env.DB);
+  const rows = await db.select({ proposalId: votes.proposalId }).from(votes).where(eq(votes.voterHash, voterHash));
+  return rows.map((row) => row.proposalId);
+}
+
+export async function listHall(env: MakeItPlzEnv): Promise<HallEntry[]> {
+  const db = getDb(env.DB);
+  const shipped = await db
+    .select({
+      proposal: proposals,
+      weekLabel: weeks.label,
+    })
+    .from(proposals)
+    .leftJoin(weeks, eq(proposals.weekId, weeks.id))
+    .where(eq(proposals.status, "shipped"))
+    .orderBy(desc(proposals.shippedAt))
+    .limit(HALL_LIMIT);
+  return shipped.map(({ proposal, weekLabel }) => ({
+    proposalId: proposal.id,
+    weekId: proposal.weekId,
+    weekLabel: weekLabel ?? proposal.weekId,
+    title: proposal.title,
+    detail: proposal.detail,
+    proposerName: proposal.proposerName,
+    voteCount: proposal.voteCount,
+    shippedAt: proposal.shippedAt ?? proposal.createdAt,
+    featureId: proposal.featureId,
+    category: asCategory(proposal.category),
+  }));
+}
+
+export async function listGuestbook(env: MakeItPlzEnv, includeHidden: boolean) {
+  const db = getDb(env.DB);
+  const rows = includeHidden
+    ? await db.select().from(guestbook).orderBy(desc(guestbook.createdAt)).limit(100)
+    : await db.select().from(guestbook).where(eq(guestbook.hidden, 0)).orderBy(desc(guestbook.createdAt)).limit(50);
+  return rows.map((row) => ({
+    id: row.id,
+    nickname: row.nickname,
+    message: row.message,
+    createdAt: row.createdAt,
+    ...(includeHidden ? { hidden: row.hidden === 1 } : {}),
+  }));
+}
+
+export async function createGuestbook(env: MakeItPlzEnv, nickname: string, message: string, now = new Date()) {
+  const db = getDb(env.DB);
+  const id = crypto.randomUUID();
+  await db.insert(guestbook).values({
+    id,
+    nickname,
+    message,
+    hidden: 0,
+    createdAt: now.toISOString(),
+  });
+  return { id, nickname, message, createdAt: now.toISOString() };
+}
+
+export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean) {
+  const db = getDb(env.DB);
+  const proposalRows = await db.select().from(proposals).orderBy(desc(proposals.createdAt)).limit(300);
+  const notes = await db.select().from(guestbook).orderBy(desc(guestbook.createdAt)).limit(100);
+  const auditRows = await db.select().from(adminAudit).orderBy(desc(adminAudit.createdAt)).limit(30);
+  return {
+    devBypass,
+    settings: await readSettings(db),
+    proposals: proposalRows.map(toAdmin),
+    guestbook: notes.map((row) => ({
+      id: row.id,
+      nickname: row.nickname,
+      message: row.message,
+      hidden: row.hidden === 1,
+      createdAt: row.createdAt,
+    })),
+    audit: auditRows.map((row) => ({
+      id: row.id,
+      action: row.action,
+      targetId: row.targetId,
+      detail: row.detail,
+      createdAt: row.createdAt,
+    })),
+  };
+}
+
+export async function markImpossible(env: MakeItPlzEnv, id: string, reason: ImpossibleReasonId, comment: string) {
+  const db = getDb(env.DB);
+  const proposal = await mustProposal(db, id);
+  if (proposal.status === "shipped") throw new HttpError(409, "이미 배포된 기능은 내릴 수 없어요.", "shipped");
+  await db
+    .update(proposals)
+    .set({ status: "impossible", impossibleReason: reason, impossibleComment: comment })
+    .where(eq(proposals.id, id));
+  await audit(db, "impossible", id, `${reason}: ${comment}`);
+  return toAdmin(await mustProposal(db, id));
+}
+
+export async function markWinner(env: MakeItPlzEnv, id: string) {
+  const db = getDb(env.DB);
+  const proposal = await mustProposal(db, id);
+  if (proposal.status === "impossible" || proposal.status === "blinded" || proposal.status === "shipped") {
+    throw new HttpError(409, "이 제안은 1등으로 올릴 수 없어요.", "bad_status");
+  }
+  await db.update(proposals).set({ status: "voting" }).where(and(eq(proposals.weekId, proposal.weekId), eq(proposals.status, "winner")));
+  await db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, id));
+  await audit(db, "winner", id, proposal.title);
+  return toAdmin(await mustProposal(db, id));
+}
+
+export async function markShipped(env: MakeItPlzEnv, id: string, featureId: string | null) {
+  const db = getDb(env.DB);
+  const proposal = await mustProposal(db, id);
+  if (proposal.status === "impossible" || proposal.status === "blinded") {
+    throw new HttpError(409, "이 제안은 배포 완료로 표시할 수 없어요.", "bad_status");
+  }
+  await db
+    .update(proposals)
+    .set({
+      status: "shipped",
+      shippedAt: new Date().toISOString(),
+      featureId: featureId ?? proposal.featureId,
+    })
+    .where(eq(proposals.id, id));
+  await audit(db, "ship", id, featureId ?? proposal.title);
+  return toAdmin(await mustProposal(db, id));
+}
+
+export async function restoreProposal(env: MakeItPlzEnv, id: string) {
+  const db = getDb(env.DB);
+  await mustProposal(db, id);
+  await db
+    .update(proposals)
+    .set({ status: "voting", impossibleReason: null, impossibleComment: null, shippedAt: null })
+    .where(eq(proposals.id, id));
+  await audit(db, "restore", id, "voting");
+  return toAdmin(await mustProposal(db, id));
+}
+
+export async function approveProposal(env: MakeItPlzEnv, id: string) {
+  const db = getDb(env.DB);
+  const proposal = await mustProposal(db, id);
+  if (proposal.status !== "pending") throw new HttpError(409, "승인 대기 중인 제안이 아니에요.", "not_pending");
+  await db.update(proposals).set({ status: "voting" }).where(eq(proposals.id, id));
+  await audit(db, "approve", id, proposal.title);
+  return toAdmin(await mustProposal(db, id));
+}
+
+export async function blindProposal(env: MakeItPlzEnv, id: string) {
+  const db = getDb(env.DB);
+  const proposal = await mustProposal(db, id);
+  if (proposal.status === "shipped") throw new HttpError(409, "배포된 기록은 가리지 않아요.", "shipped");
+  await db.update(proposals).set({ status: "blinded" }).where(eq(proposals.id, id));
+  await audit(db, "blind", id, proposal.title);
+  return toAdmin(await mustProposal(db, id));
+}
+
+export async function setGuestbookHidden(env: MakeItPlzEnv, id: string, hidden: boolean) {
+  const db = getDb(env.DB);
+  const rows = await db.select().from(guestbook).where(eq(guestbook.id, id)).limit(1);
+  if (!rows[0]) throw new HttpError(404, "방명록을 찾지 못했어요.", "not_found");
+  await db.update(guestbook).set({ hidden: hidden ? 1 : 0 }).where(eq(guestbook.id, id));
+  await audit(db, hidden ? "guestbook_hide" : "guestbook_show", id, rows[0].message);
+  return { id, hidden };
+}
+
+export async function updateSettings(env: MakeItPlzEnv, input: { writesFrozen?: boolean; requireApproval?: boolean }) {
+  const db = getDb(env.DB);
+  if (typeof input.writesFrozen === "boolean") await setSetting(db, "writes_frozen", input.writesFrozen ? "1" : "0");
+  if (typeof input.requireApproval === "boolean") await setSetting(db, "require_approval", input.requireApproval ? "1" : "0");
+  const next = await readSettings(db);
+  await audit(db, "settings", null, JSON.stringify(next));
+  return next;
+}
+
+export function proposalRateRules(now: Date) {
+  return [
+    { sinceIso: new Date(now.getTime() - 10 * 60 * 1000).toISOString(), max: 1 },
+    { sinceIso: kstDayStartIso(now), max: 3 },
+  ];
+}
+
+export function voteRateRules(now: Date) {
+  return [
+    { sinceIso: new Date(now.getTime() - 10 * 60 * 1000).toISOString(), max: 40 },
+    { sinceIso: kstDayStartIso(now), max: 200 },
+  ];
+}
+
+export function guestbookRateRules(now: Date) {
+  return [
+    { sinceIso: new Date(now.getTime() - 30 * 1000).toISOString(), max: 1 },
+    { sinceIso: kstDayStartIso(now), max: 15 },
+  ];
+}
+
+export function reportRateRules(now: Date) {
+  return [{ sinceIso: kstDayStartIso(now), max: 20 }];
+}

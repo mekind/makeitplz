@@ -1,0 +1,13 @@
+name = "makeitplz"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "dist"
+
+# 배포된 Pages 환경. 로컬에서는 .dev.vars 가 ENVIRONMENT=development 로 덮어씁니다.
+[vars]
+ENVIRONMENT = "production"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "makeitplz"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
