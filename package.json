@@ -1,0 +1,46 @@
+{
+  "name": "makeitplz",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n web,api -c cyan,magenta \"vite --host 127.0.0.1 --port 5173 --strictPort\" \"wrangler pages dev --proxy 5173 --port 8788 --ip 127.0.0.1\"",
+    "build": "pnpm typecheck && vite build && pnpm build:worker",
+    "build:worker": "esbuild \"functions/api/[[route]].ts\" --bundle --format=esm --platform=browser --target=es2022 --outfile=.build/worker.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.node.json",
+    "preview": "pnpm build && wrangler pages dev dist --port 8788 --ip 127.0.0.1",
+    "test": "NODE_OPTIONS='--experimental-sqlite' vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply makeitplz --local",
+    "db:seed:local": "wrangler d1 execute makeitplz --local --file=./seed/week0.sql",
+    "db:migrate:remote": "wrangler d1 migrations apply makeitplz --remote",
+    "db:seed:remote": "wrangler d1 execute makeitplz --remote --file=./seed/week0.sql"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^24.10.2",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.1",
+    "concurrently": "^10.1.0",
+    "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.2"
+  },
+  "packageManager": "pnpm@10.33.4",
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild", "workerd"]
+  }
+}

@@ -1,0 +1,19 @@
+# wrangler pages dev 가 읽는 로컬 변수입니다.
+#   cp .dev.vars.example .dev.vars
+#
+# 프로덕션 Pages 변수/시크릿에는 ADMIN_DEV_BYPASS 를 넣지 마세요.
+# 우회는 ENVIRONMENT=development 일 때만 동작합니다.
+
+ENVIRONMENT=development
+ADMIN_DEV_BYPASS=1
+IP_HASH_SALT=local-dev-salt-change-me
+# ADMIN_TOKEN=local-admin-token
+
+# 비워 두면 ENVIRONMENT=development 에서만 Turnstile 을 건너뜁니다.
+# 프로덕션에서 시크릿이 없으면 쓰기가 503으로 닫힙니다.
+# 값이 있으면 https://challenges.cloudflare.com/turnstile/v0/siteverify 로 검증합니다.
+# 항상 통과하는 테스트 키:
+#   TURNSTILE_SITE_KEY=1x00000000000000000000AA
+#   TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+# TURNSTILE_SITE_KEY=
+# TURNSTILE_SECRET_KEY=
