@@ -1,0 +1,231 @@
+import { useEffect, useMemo, useState } from "react";
+import { IMPOSSIBLE_REASONS, STATUS_LABEL, type ImpossibleReasonId, type ProposalAdmin, type ProposalStatus, type PublicSettings } from "@shared/types";
+import { formatKst } from "@shared/week";
+import { ApiError, api, writeAdminToken } from "@/lib/api";
+import { useToast } from "@/lib/toast";
+
+interface GuestbookRow {
+  id: string;
+  nickname: string;
+  message: string;
+  hidden: boolean;
+  createdAt: string;
+}
+
+interface AuditRow {
+  id: number;
+  action: string;
+  targetId: string | null;
+  detail: string | null;
+  createdAt: string;
+}
+
+interface Overview {
+  devBypass: boolean;
+  settings: PublicSettings;
+  proposals: ProposalAdmin[];
+  guestbook: GuestbookRow[];
+  audit: AuditRow[];
+}
+
+export function Admin() {
+  const toast = useToast();
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<ProposalStatus | "all">("all");
+  const [reason, setReason] = useState<ImpossibleReasonId>("time");
+  const [comment, setComment] = useState("");
+  const [target, setTarget] = useState<string | null>(null);
+  const [token, setToken] = useState("");
+
+  async function load(): Promise<void> {
+    await api("/api/admin/rollover", { method: "POST", body: "{}" });
+    const next = await api<Overview>("/api/admin/overview");
+    setData(next);
+    setError("");
+  }
+
+  useEffect(() => {
+    void load().catch((reasonError: unknown) => {
+      setError(reasonError instanceof ApiError ? reasonError.message : "관리 화면을 열지 못했어요.");
+    });
+  }, []);
+
+  async function run(path: string, body?: unknown): Promise<void> {
+    try {
+      await api(path, { method: "POST", body: JSON.stringify(body ?? {}) });
+      toast("반영했어요.");
+      setTarget(null);
+      await load();
+    } catch (reasonError) {
+      toast(reasonError instanceof ApiError ? reasonError.message : "처리하지 못했어요.");
+    }
+  }
+
+  const proposals = useMemo(() => {
+    const needle = query.trim();
+    return (data?.proposals ?? []).filter((item) => {
+      if (status !== "all" && item.status !== status) return false;
+      if (!needle) return true;
+      return item.title.includes(needle) || item.proposerName.includes(needle);
+    });
+  }, [data, query, status]);
+
+  if (error && !data) {
+    return (
+      <div className="page-head">
+        <p className="kicker">ADMIN</p>
+        <h1>관리</h1>
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+        <p className="muted">프로덕션에서는 ADMIN_TOKEN 또는 검증된 Cloudflare Access JWT가 필요합니다. 로컬은 ENVIRONMENT=development 이고 ADMIN_DEV_BYPASS=1 일 때만 바로 열립니다.</p>
+        <form
+          className="propose"
+          onSubmit={(event) => {
+            event.preventDefault();
+            writeAdminToken(token.trim());
+            void load().catch((reasonError: unknown) => {
+              setError(reasonError instanceof ApiError ? reasonError.message : "관리 화면을 열지 못했어요.");
+            });
+          }}
+        >
+          <label>
+            <span className="sr-only">관리자 토큰</span>
+            <input value={token} onChange={(event) => setToken(event.target.value)} type="password" autoComplete="off" placeholder="ADMIN_TOKEN" />
+          </label>
+          <button className="btn btn-primary" type="submit">
+            토큰으로 열기
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (!data) return <div className="skeleton card-skeleton" />;
+
+  return (
+    <div className="stack admin">
+      <header className="page-head">
+        <p className="kicker">ADMIN</p>
+        <h1>관리</h1>
+      </header>
+      {data.devBypass ? <p className="admin-banner">로컬 관리자 우회가 켜져 있어요. 프로덕션에서는 ADMIN_TOKEN 또는 검증된 Access JWT만 통과합니다.</p> : null}
+
+      <section className="admin-switches">
+        <button type="button" className={data.settings.writesFrozen ? "switch-row on" : "switch-row"} onClick={() => void run("/api/admin/settings", { writesFrozen: !data.settings.writesFrozen })}>
+          <span>
+            <strong>쓰기 동결</strong>
+            <small>제안, 투표, 방명록을 잠시 멈춥니다.</small>
+          </span>
+        </button>
+        <button type="button" className={data.settings.requireApproval ? "switch-row on" : "switch-row"} onClick={() => void run("/api/admin/settings", { requireApproval: !data.settings.requireApproval })}>
+          <span>
+            <strong>승인 후 공개</strong>
+            <small>새 제안이 광장에 바로 올라가지 않습니다.</small>
+          </span>
+        </button>
+      </section>
+
+      <section className="stack">
+        <div className="toolbar">
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="제안 검색" />
+          <select value={status} onChange={(event) => setStatus(event.target.value as ProposalStatus | "all")}>
+            <option value="all">모든 상태</option>
+            {Object.entries(STATUS_LABEL).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        {proposals.map((proposal) => (
+          <article key={proposal.id} className="proposal admin-card">
+            <div className="proposal-main">
+              <div className="proposal-top">
+                <h3>{proposal.title}</h3>
+                <span className={`badge ${proposal.status}`}>{STATUS_LABEL[proposal.status]}</span>
+              </div>
+              <p className="meta">
+                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 주차 {proposal.weekId} · <span className="mono">{proposal.voteCount}</span>표 · 신고 {proposal.reportCount}
+              </p>
+              {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
+              <div className="admin-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/winner`)}>
+                  이번 주 1등
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/ship`, { featureId: proposal.featureId ?? "" })}>
+                  배포 완료
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/restore`)}>
+                  투표 중으로
+                </button>
+                {proposal.status === "pending" ? (
+                  <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/approve`)}>
+                    승인
+                  </button>
+                ) : null}
+                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/blind`)}>
+                  가리기
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setTarget(target === proposal.id ? null : proposal.id)}>
+                  구현 불가
+                </button>
+              </div>
+              {target === proposal.id ? (
+                <form
+                  className="impossible-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void run(`/api/admin/proposals/${proposal.id}/impossible`, { reason, comment });
+                  }}
+                >
+                  <select value={reason} onChange={(event) => setReason(event.target.value as ImpossibleReasonId)}>
+                    {IMPOSSIBLE_REASONS.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input value={comment} onChange={(event) => setComment(event.target.value)} required minLength={2} maxLength={80} placeholder="한 줄 이유" />
+                  <button className="btn btn-primary" type="submit">
+                    내리기
+                  </button>
+                </form>
+              ) : null}
+            </div>
+          </article>
+        ))}
+      </section>
+
+      <section className="stack">
+        <h2>방명록</h2>
+        {data.guestbook.map((entry) => (
+          <article key={entry.id} className="proposal">
+            <div className="proposal-main">
+              <h3>
+                @{entry.nickname} {entry.hidden ? <span className="badge impossible">숨김</span> : null}
+              </h3>
+              <p>{entry.message}</p>
+              <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/guestbook/${entry.id}`, { hidden: !entry.hidden })}>
+                {entry.hidden ? "다시 보이기" : "숨기기"}
+              </button>
+            </div>
+          </article>
+        ))}
+      </section>
+
+      <section>
+        <h2>최근 처리</h2>
+        <ul className="audit">
+          {data.audit.map((row) => (
+            <li key={row.id}>
+              <span className="mono">{row.action}</span> {row.detail}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}

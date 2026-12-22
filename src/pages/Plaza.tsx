@@ -1,0 +1,399 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { formatKst } from "@shared/week";
+import type { HomeResponse, ProposalView } from "@shared/types";
+import { ApiError, api } from "@/lib/api";
+import { useLab } from "@/lib/lab";
+import { useToast } from "@/lib/toast";
+import { getTurnstileToken } from "@/lib/turnstile";
+import { Countdown } from "@/components/Countdown";
+import { StatusBadge } from "@/components/StatusBadge";
+
+type Filter = "all" | "voting" | "winner" | "shipped" | "impossible";
+type Sort = "votes" | "new";
+
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: "all", label: "전체" },
+  { id: "voting", label: "투표 중" },
+  { id: "winner", label: "이번 주 1등" },
+  { id: "shipped", label: "배포 완료" },
+  { id: "impossible", label: "구현 불가" },
+];
+
+function sortProposals(list: ProposalView[], sort: Sort): ProposalView[] {
+  return [...list].sort((a, b) => {
+    if (sort === "new") return b.createdAt.localeCompare(a.createdAt);
+    return b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt);
+  });
+}
+
+export function Plaza() {
+  const toast = useToast();
+  const { appliedTheme } = useLab();
+  const [home, setHome] = useState<HomeResponse | null>(null);
+  const [votes, setVotes] = useState<Set<string>>(new Set());
+  const [error, setError] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("votes");
+  const [title, setTitle] = useState("");
+  const [detail, setDetail] = useState("");
+  const [name, setName] = useState("");
+  const [formError, setFormError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [reporting, setReporting] = useState<string | null>(null);
+  const highlight = new URLSearchParams(window.location.search).get("highlight");
+
+  async function load(): Promise<void> {
+    const [nextHome, me] = await Promise.all([
+      api<HomeResponse>("/api/home"),
+      api<{ votes: string[] }>("/api/me"),
+    ]);
+    setHome(nextHome);
+    setVotes(new Set(me.votes));
+    setError("");
+  }
+
+  useEffect(() => {
+    void load().catch((reason: unknown) => {
+      setError(reason instanceof ApiError ? reason.message : "광장을 불러오지 못했어요.");
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!home) return;
+    const delay = Date.parse(home.week.shipsAt) - Date.now();
+    if (delay < 0 || delay > 12 * 60 * 60 * 1000) return;
+    const id = window.setTimeout(() => void load(), delay + 800);
+    return () => window.clearTimeout(id);
+  }, [home]);
+
+  useEffect(() => {
+    if (!highlight || !home) return;
+    const node = document.getElementById(`proposal-${highlight}`);
+    node?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [highlight, home]);
+
+  const active = useMemo(() => sortProposals(home?.proposals ?? [], sort), [home, sort]);
+  const excluded = home?.excluded ?? [];
+  const visible = active.filter((item) => (filter === "all" ? true : item.status === filter));
+  const showExcluded = filter === "all" || filter === "impossible";
+
+  async function onSubmit(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (!home) return;
+    setFormError("");
+    setPending(true);
+    try {
+      const turnstileToken = await getTurnstileToken(home.turnstileSiteKey);
+      const created = await api<{ pending: boolean; queued: boolean }>("/api/proposals", {
+        method: "POST",
+        body: JSON.stringify({ title, detail, proposerName: name, turnstileToken }),
+      });
+      setTitle("");
+      setDetail("");
+      setName("");
+      toast(created.pending ? "검토 후 광장에 공개돼요." : created.queued ? "다음 주 광장에 올려 둘게요." : "광장에 올라갔어요.");
+      await load();
+    } catch (reason) {
+      setFormError(reason instanceof ApiError ? reason.message : "올리지 못했어요.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function onVote(proposal: ProposalView): Promise<void> {
+    if (!home || !home.week.voteOpen || proposal.status !== "voting") return;
+    const was = votes.has(proposal.id);
+    const delta = was ? -1 : 1;
+    setVotes((current) => {
+      const next = new Set(current);
+      if (was) next.delete(proposal.id);
+      else next.add(proposal.id);
+      return next;
+    });
+    setHome((current) =>
+      current
+        ? {
+            ...current,
+            proposals: current.proposals.map((item) =>
+              item.id === proposal.id ? { ...item, voteCount: Math.max(0, item.voteCount + delta) } : item,
+            ),
+          }
+        : current,
+    );
+    try {
+      const turnstileToken = await getTurnstileToken(home.turnstileSiteKey);
+      const result = await api<{ voted: boolean; voteCount: number }>(`/api/proposals/${proposal.id}/vote`, {
+        method: "POST",
+        body: JSON.stringify({ turnstileToken }),
+      });
+      setVotes((current) => {
+        const next = new Set(current);
+        if (result.voted) next.add(proposal.id);
+        else next.delete(proposal.id);
+        return next;
+      });
+      setHome((current) =>
+        current
+          ? {
+              ...current,
+              proposals: current.proposals.map((item) => (item.id === proposal.id ? { ...item, voteCount: result.voteCount } : item)),
+            }
+          : current,
+      );
+    } catch (reason) {
+      toast(reason instanceof ApiError ? reason.message : "투표하지 못했어요.");
+      await load();
+    }
+  }
+
+  async function onShare(id: string): Promise<void> {
+    const url = `${window.location.origin}/p/${id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("공유 링크를 복사했어요.");
+    } catch {
+      toast(url);
+    }
+  }
+
+  async function onReport(id: string): Promise<void> {
+    if (!home) return;
+    setReporting(null);
+    try {
+      const turnstileToken = await getTurnstileToken(home.turnstileSiteKey);
+      const result = await api<{ blinded: boolean }>(`/api/proposals/${id}/report`, {
+        method: "POST",
+        body: JSON.stringify({ turnstileToken }),
+      });
+      toast(result.blinded ? "신고가 모여 제안이 가려졌어요." : "신고했어요.");
+      await load();
+    } catch (reason) {
+      toast(reason instanceof ApiError ? reason.message : "신고하지 못했어요.");
+    }
+  }
+
+  if (error) {
+    return (
+      <div className="error-box">
+        <p>{error}</p>
+        <button type="button" className="btn btn-primary" onClick={() => void load()}>
+          다시 불러오기
+        </button>
+      </div>
+    );
+  }
+
+  if (!home) {
+    return (
+      <div className="stack">
+        <div className="skeleton hero-skeleton" />
+        <div className="skeleton card-skeleton" />
+        <div className="skeleton card-skeleton" />
+      </div>
+    );
+  }
+
+  const leader = sort === "votes" ? active.find((item) => item.status === "voting") : undefined;
+  const phaseCopy = home.week.voteOpen ? "이번 주 빌드 · 투표 진행 중" : "이번 주 빌드 · 1등 확정, 일요일 배포";
+
+  return (
+    <div className="stack">
+      <section className="hero">
+        <div>
+          <Countdown shipsAt={home.week.shipsAt} />
+          <p className="kicker">PLAZA · {home.week.label}</p>
+          <h1>
+            말만 해요.
+            <br />
+            <em>일요일에 만들어요.</em>
+          </h1>
+          <p className="lede">You ask. We ship. Every Sunday.</p>
+        </div>
+        <img
+          className="hero-lockup"
+          src={appliedTheme === "dark" ? "/brand/lockup-dark.svg" : "/brand/lockup-light.svg"}
+          alt="MakeItPlz 만들어주세요. 말만 해요. 일요일에 만들어요."
+        />
+      </section>
+
+      <form className="propose" onSubmit={(event) => void onSubmit(event)}>
+        <label>
+          <span className="sr-only">제안</span>
+          <input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            maxLength={40}
+            required
+            placeholder="이번 주에 뭐가 있으면 좋겠어요?"
+            disabled={home.settings.writesFrozen || pending}
+          />
+        </label>
+        <label>
+          <span className="sr-only">설명</span>
+          <input
+            value={detail}
+            onChange={(event) => setDetail(event.target.value)}
+            maxLength={140}
+            placeholder="조금만 더 설명해도 좋아요 (선택)"
+            disabled={home.settings.writesFrozen || pending}
+          />
+        </label>
+        <div className="propose-row">
+          <label className="grow">
+            <span className="sr-only">닉네임</span>
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={16}
+              placeholder="닉네임 · 비우면 익명"
+              disabled={home.settings.writesFrozen || pending}
+            />
+          </label>
+          <button className="btn btn-primary" type="submit" disabled={home.settings.writesFrozen || pending}>
+            {pending ? "올리는 중" : "+ 이거 만들어주세요"}
+          </button>
+        </div>
+        {home.settings.writesFrozen ? <p className="note">지금은 제안과 투표를 잠시 멈춰 두었어요.</p> : null}
+        {!home.week.voteOpen && !home.settings.writesFrozen ? <p className="note">투표는 마감됐어요. 지금 남기면 다음 주 광장에 올라가요.</p> : null}
+        {home.settings.requireApproval ? <p className="note">지금은 확인 후 공개돼요.</p> : null}
+        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
+      </form>
+
+      <div className="build-bar">
+        <span className="dot" aria-hidden="true" />
+        <span>{phaseCopy}</span>
+        <span className="mono">금 23:59 마감</span>
+      </div>
+
+      <div className="toolbar">
+        <div className="chips" role="tablist" aria-label="상태">
+          {FILTERS.map((item) => (
+            <button key={item.id} type="button" className={filter === item.id ? "chip on" : "chip"} onClick={() => setFilter(item.id)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="sort-toggle" role="group" aria-label="정렬">
+          <button type="button" className={sort === "votes" ? "on" : ""} onClick={() => setSort("votes")}>
+            인기순
+          </button>
+          <button type="button" className={sort === "new" ? "on" : ""} onClick={() => setSort("new")}>
+            최신순
+          </button>
+        </div>
+      </div>
+
+      {filter !== "impossible" ? (
+        <div className="stack">
+          {visible.length === 0 ? <p className="empty">아직 이 상태의 제안이 없어요.</p> : null}
+          {visible.map((proposal, index) => (
+            <ProposalCard
+              key={proposal.id}
+              proposal={proposal}
+              rank={index + 1}
+              voted={votes.has(proposal.id)}
+              lead={leader?.id === proposal.id && (filter === "all" || filter === "voting")}
+              highlight={highlight === proposal.id}
+              voteOpen={home.week.voteOpen}
+              reporting={reporting === proposal.id}
+              onVote={() => void onVote(proposal)}
+              onShare={() => void onShare(proposal.id)}
+              onAskReport={() => setReporting(proposal.id)}
+              onReport={() => void onReport(proposal.id)}
+              onCancelReport={() => setReporting(null)}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {showExcluded ? (
+        <details className="excluded" open={filter === "impossible" || excluded.some((item) => item.id === highlight)}>
+          <summary>제외된 제안 보기 ({excluded.length})</summary>
+          {excluded.length === 0 ? <p className="muted">이번 주 제외된 제안은 없어요.</p> : null}
+          {excluded.map((proposal) => (
+            <article key={proposal.id} id={`proposal-${proposal.id}`} className={highlight === proposal.id ? "proposal highlight" : "proposal"}>
+              <div className="proposal-main">
+                <div className="proposal-top">
+                  <h3>{proposal.title}</h3>
+                  <StatusBadge proposal={proposal} />
+                </div>
+                {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
+                <p className="meta">제안 @{proposal.proposerName}</p>
+                {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
+              </div>
+            </article>
+          ))}
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function ProposalCard({
+  proposal,
+  rank,
+  voted,
+  lead,
+  highlight,
+  voteOpen,
+  reporting,
+  onVote,
+  onShare,
+  onAskReport,
+  onReport,
+  onCancelReport,
+}: {
+  proposal: ProposalView;
+  rank: number;
+  voted: boolean;
+  lead: boolean;
+  highlight: boolean;
+  voteOpen: boolean;
+  reporting: boolean;
+  onVote: () => void;
+  onShare: () => void;
+  onAskReport: () => void;
+  onReport: () => void;
+  onCancelReport: () => void;
+}) {
+  const canVote = voteOpen && proposal.status === "voting";
+  return (
+    <article id={`proposal-${proposal.id}`} className={highlight ? "proposal highlight" : "proposal"}>
+      <div className="proposal-rank mono">{String(rank).padStart(2, "0")}</div>
+      <div className="proposal-main">
+        <div className="proposal-top">
+          <h3>{proposal.title}</h3>
+          <StatusBadge proposal={proposal} lead={lead} />
+        </div>
+        {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
+        <p className="meta">
+          제안 @{proposal.proposerName} · <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
+        </p>
+      </div>
+      <div className="proposal-actions">
+        <button type="button" className={voted ? "vote on" : "vote"} aria-pressed={voted} disabled={!canVote} onClick={onVote}>
+          {voted ? "찜했어요 ✓" : `이거요! (${proposal.voteCount})`}
+        </button>
+        {voted ? <span className="mono tally">{proposal.voteCount}</span> : null}
+        <button type="button" className="textish" onClick={onShare}>
+          공유
+        </button>
+        {reporting ? (
+          <span className="report-confirm">
+            신고할까요?
+            <button type="button" onClick={onReport}>
+              신고
+            </button>
+            <button type="button" onClick={onCancelReport}>
+              취소
+            </button>
+          </span>
+        ) : (
+          <button type="button" className="textish" onClick={onAskReport}>
+            신고
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
