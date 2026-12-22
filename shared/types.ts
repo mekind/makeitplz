@@ -1,0 +1,105 @@
+export const IMPOSSIBLE_REASONS = [
+  { id: "time", label: "⏱️ 4~6시간 초과" },
+  { id: "paid", label: "💸 유료 API/인프라" },
+  { id: "tech", label: "🔧 기술 제약" },
+  { id: "policy", label: "🚫 중복/정책" },
+] as const;
+
+export type ImpossibleReasonId = (typeof IMPOSSIBLE_REASONS)[number]["id"];
+
+export type ProposalStatus = "pending" | "voting" | "winner" | "shipped" | "impossible" | "blinded";
+
+export type FeatureCategory = "util" | "toy" | "community" | "theme";
+
+export const CATEGORY_LABEL: Record<FeatureCategory, string> = {
+  util: "유틸",
+  toy: "장난감",
+  community: "커뮤니티",
+  theme: "테마",
+};
+
+export const STATUS_LABEL: Record<ProposalStatus, string> = {
+  pending: "승인 대기",
+  voting: "투표 중",
+  winner: "이번 주 1등",
+  shipped: "배포 완료",
+  impossible: "구현 불가",
+  blinded: "가림",
+};
+
+export interface WeekView {
+  id: string;
+  label: string;
+  startsAt: string;
+  voteDeadlineAt: string;
+  shipsAt: string;
+  phase: "voting" | "building";
+  dDay: number;
+  voteOpen: boolean;
+}
+
+export interface ProposalView {
+  id: string;
+  weekId: string;
+  title: string;
+  detail: string;
+  proposerName: string;
+  status: ProposalStatus;
+  impossibleReason: ImpossibleReasonId | null;
+  impossibleComment: string | null;
+  voteCount: number;
+  carryCount: number;
+  carryRank: number | null;
+  category: FeatureCategory | null;
+  featureId: string | null;
+  shippedAt: string | null;
+  createdAt: string;
+}
+
+export interface ProposalAdmin extends ProposalView {
+  reportCount: number;
+}
+
+export interface GuestbookEntry {
+  id: string;
+  nickname: string;
+  message: string;
+  createdAt: string;
+  hidden?: boolean;
+}
+
+export interface PublicSettings {
+  writesFrozen: boolean;
+  requireApproval: boolean;
+}
+
+export interface HomeResponse {
+  week: WeekView;
+  submission: { weekId: string; label: string; queued: boolean };
+  proposals: ProposalView[];
+  excluded: ProposalView[];
+  settings: PublicSettings;
+  turnstileSiteKey: string | null;
+}
+
+export interface HallEntry {
+  proposalId: string;
+  weekId: string;
+  weekLabel: string;
+  title: string;
+  detail: string;
+  proposerName: string;
+  voteCount: number;
+  shippedAt: string;
+  featureId: string | null;
+  category: FeatureCategory | null;
+}
+
+export function isImpossibleReason(value: unknown): value is ImpossibleReasonId {
+  return typeof value === "string" && IMPOSSIBLE_REASONS.some((reason) => reason.id === value);
+}
+
+export function reasonLabel(id: string | null | undefined): string | null {
+  if (!id) return null;
+  return IMPOSSIBLE_REASONS.find((reason) => reason.id === id)?.label ?? null;
+}

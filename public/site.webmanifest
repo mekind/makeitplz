@@ -1,0 +1,14 @@
+{
+  "name": "MakeItPlz",
+  "short_name": "MakeItPlz",
+  "description": "말만 해요. 일요일에 만들어요.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF8EE",
+  "theme_color": "#FFF8EE",
+  "lang": "ko",
+  "icons": [
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/favicon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

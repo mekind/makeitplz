@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 150" width="640" height="150">
+<rect width="640" height="150" rx="20" fill="#FFF8EE"/>
+<g transform="translate(36,32) scale(1.4)"><rect x="13" y="4" width="14" height="14" rx="5" fill="#FF5B2E"/><rect x="37" y="4" width="14" height="14" rx="5" fill="#FF5B2E"/><rect x="5" y="12" width="54" height="48" rx="14" fill="#FF5B2E"/><rect x="13" y="29" width="38" height="18" rx="9" fill="#17151F"/><circle cx="42" cy="38" r="6.5" fill="#C6F432"/></g>
+<text x="142" y="78" font-family="Space Grotesk, Pretendard, sans-serif" font-weight="700" font-size="46" fill="#17151F">makeit<tspan fill="#EE4A19">plz</tspan></text>
+<text x="370.5" y="78" font-family="Pretendard, Noto Sans CJK KR, sans-serif" font-weight="600" font-size="20" fill="#17151F" opacity="0.7">만들어주세요</text>
+<text x="142" y="108" font-family="Pretendard, Noto Sans CJK KR, sans-serif" font-size="15" fill="#17151F">말만 해요. 일요일에 만들어요.<tspan opacity="0.55"> · You ask. We ship. Every Sunday.</tspan></text>
+</svg>
