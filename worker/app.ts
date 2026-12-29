@@ -117,6 +117,7 @@ app.get("/api/hall", async (c) => cachedRead(c, async () => ({ entries: await li
 
 app.get("/api/guestbook", async (c) => cachedRead(c, async () => ({ entries: await listGuestbook(c.env, false) })));
 
+// TODO: SVG OG is unused by share crawlers (X/KakaoTalk need PNG). Share pages use /og/og-light.png.
 app.get("/api/og/:id", async (c) => {
   const rows = await getDb(c.env.DB)
     .select()
@@ -258,7 +259,8 @@ app.post("/api/admin/settings", async (c) => {
 
 export function renderSharePage(title: string, description: string, proposalId: string, origin: string): string {
   const pageUrl = `${origin}/p/${proposalId}`;
-  const image = `${origin}/api/og/${encodeURIComponent(proposalId)}`;
+  // Static PNG — SVG from /api/og/:id does not render in X/KakaoTalk previews.
+  const image = `${origin}/og/og-light.png`;
   const target = `${origin}/?highlight=${encodeURIComponent(proposalId)}`;
   return `<!doctype html>
 <html lang="ko">
@@ -271,9 +273,11 @@ export function renderSharePage(title: string, description: string, proposalId: 
 <meta property="og:description" content="${escapeXml(description)}" />
 <meta property="og:url" content="${escapeXml(pageUrl)}" />
 <meta property="og:image" content="${escapeXml(image)}" />
+<meta property="og:image:type" content="image/png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="${escapeXml(image)}" />
 <link rel="canonical" href="${escapeXml(target)}" />
 <meta http-equiv="refresh" content="0; url=${escapeXml(target)}" />
 </head>
