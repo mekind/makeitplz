@@ -9,5 +9,5 @@ ENVIRONMENT = "production"
 [[d1_databases]]
 binding = "DB"
 database_name = "makeitplz"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "d4173d8f-ead1-4977-b43a-aa84b681bfdb"
 migrations_dir = "migrations"

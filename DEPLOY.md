@@ -9,13 +9,15 @@ pnpm install
 pnpm exec wrangler login
 ```
 
-## 1. D1 만들기
+## 1. D1
+
+프로덕션 D1 `makeitplz`의 `database_id`는 `wrangler.toml`에 이미 들어 있습니다 (`d4173d8f-ead1-4977-b43a-aa84b681bfdb`). 바인딩 이름은 `DB`, 데이터베이스 이름은 `makeitplz`입니다. `pages_build_output_dir = "dist"`가 있어야 Pages 배포가 이 파일의 `[vars]`와 D1 바인딩을 읽습니다.
+
+로컬(`wrangler pages dev`, `pnpm db:migrate:local` / `db:seed:local`)은 원격 ID와 무관하게 로컬 D1을 씁니다. 새 계정이라면 아래처럼 만든 뒤 `database_id`만 바꿔 넣으면 됩니다.
 
 ```bash
 pnpm exec wrangler d1 create makeitplz
 ```
-
-출력된 `database_id`를 `wrangler.toml`의 자리표시자 `00000000-0000-0000-0000-000000000000`에 넣습니다. 바인딩 이름은 `DB`, 데이터베이스 이름은 `makeitplz`입니다. `pages_build_output_dir = "dist"`가 있어야 Pages 배포가 이 파일의 `[vars]`와 D1 바인딩을 읽습니다.
 
 ## 2. 마이그레이션과 Week 0 시드
 
@@ -70,11 +72,13 @@ pnpm exec wrangler pages secret put ADMIN_TOKEN --project-name makeitplz
 pnpm exec wrangler pages secret put TURNSTILE_SECRET_KEY --project-name makeitplz
 ```
 
+공개 변수 `TURNSTILE_SITE_KEY`는 시크릿이 아닙니다. Cloudflare Pages → Settings → Environment variables(Production)에 넣거나, `wrangler.toml` `[vars]`에 둡니다. 프론트(`/api/home`의 `turnstileSiteKey`)가 위젯을 그릴 때 필요합니다.
+
 - `IP_HASH_SALT`: 비어 있으면 쓰기 요청이 500입니다. 긴 무작위 문자열.
 - `ADMIN_TOKEN`: `/api/admin/*`는 `Authorization: Bearer <token>` 또는 `X-Admin-Token`을 상수 시간으로 비교합니다. `*.pages.dev`에서는 이 토큰이 기본 관리자 인증입니다.
 - `TURNSTILE_SECRET_KEY`: 프로덕션에서 없으면 제안·투표·신고·방명록이 503으로 닫힙니다. `siteverify`는 5초 안에 끝나야 합니다.
+- `TURNSTILE_SITE_KEY`: 공개 사이트 키. 프로덕션 필수. Pages 변수 또는 `wrangler.toml` `[vars]`.
 - `TURNSTILE_HOSTNAME`: 선택. 넣으면 siteverify 응답의 hostname이 이 값과 같아야 합니다. 예: `makeitplz.pages.dev`.
-- `TURNSTILE_SITE_KEY`: 공개 값. Pages 변수 또는 `wrangler.toml` `[vars]`.
 
 커스텀 도메인에 Cloudflare Access를 걸 때만 아래를 추가합니다. JWT는 JWKS 서명, `aud`, `exp`를 검증합니다. 헤더가 있다는 이유만으로 통과하지 않습니다.
 
