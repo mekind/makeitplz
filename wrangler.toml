@@ -11,6 +11,8 @@ upload_source_maps = true
 # 배포된 Pages 환경. 로컬에서는 .dev.vars 가 ENVIRONMENT=development 로 덮어씁니다.
 [vars]
 ENVIRONMENT = "production"
+TURNSTILE_HOSTNAME = "makeitplz.pages.dev"
+TURNSTILE_SITE_KEY = "0x4AAAAAAHHpwM5qW0EVhdYd"
 
 [[d1_databases]]
 binding = "DB"
