@@ -3,12 +3,18 @@
  * 런칭·운영 중 문구만 바꿀 때는 이 파일을 고치면 됩니다.
  */
 
+/** 공개 저장소. VITE_SOURCE_URL 이 있으면 프론트에서 그걸 우선합니다. */
+export const DEFAULT_SOURCE_URL = "https://github.com/mekind/makeitplz";
+
 /** 삭제 요청·문의 창구. GitHub Issues 링크를 바꿨거나 이메일로 바꾸려면 여기를 수정하세요. */
 export const CONTACT = {
   kind: "github-issues" as const,
   href: "https://github.com/mekind/makeitplz/issues",
   label: "GitHub Issues",
 } as const;
+
+export const PLAZA_LEDE =
+  "원하는 기능을 제안하고 투표해 주세요. 1등 기능을 일요일 밤 9시에 만들어 이 사이트에 추가합니다.";
 
 /** CONTACT_EMAIL 로 바꾸고 싶을 때 예: kind: "email", href: "mailto:you@example.com", label: "you@example.com" */
 export type ContactConfig = typeof CONTACT;

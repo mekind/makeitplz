@@ -3,19 +3,26 @@ import { Link } from "react-router-dom";
 import { OPERATOR_LABEL } from "@shared/copy";
 import type { HallEntry } from "@shared/types";
 import { formatKst } from "@shared/week";
-import { ApiError, api } from "@/lib/api";
+import { api } from "@/lib/api";
+import { explainApiError } from "@/lib/errors";
+import { sourceUrl } from "@/lib/source";
 import { OperatorBadge } from "@/components/OperatorBadge";
-
-const SOURCE_URL = import.meta.env.VITE_SOURCE_URL;
 
 export function Hall() {
   const [entries, setEntries] = useState<HallEntry[] | null>(null);
   const [error, setError] = useState("");
+  const repo = sourceUrl();
+
+  async function load(): Promise<void> {
+    const data = await api<{ entries: HallEntry[] }>("/api/hall");
+    setEntries(data.entries);
+    setError("");
+  }
 
   useEffect(() => {
-    void api<{ entries: HallEntry[] }>("/api/hall")
-      .then((data) => setEntries(data.entries))
-      .catch((reason: unknown) => setError(reason instanceof ApiError ? reason.message : "기록을 불러오지 못했어요."));
+    void load().catch((reason: unknown) => {
+      setError(explainApiError(reason, "기록을 불러오지 못했어요."));
+    });
   }, []);
 
   return (
@@ -26,7 +33,14 @@ export function Hall() {
           <h1>명예의 전당</h1>
           <p className="lede">매주 일요일에 실제로 올라간 기능이에요. Week 0은 운영자가 넣은 런칭용 시드입니다.</p>
         </header>
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? (
+          <div className="error-box">
+            <p className="form-error">{error}</p>
+            <button type="button" className="btn btn-primary" onClick={() => void load().catch((reason: unknown) => setError(explainApiError(reason, "기록을 불러오지 못했어요.")))}>
+              다시 불러오기
+            </button>
+          </div>
+        ) : null}
         {!entries && !error ? <div className="skeleton card-skeleton" /> : null}
         <ol className="timeline">
           {entries?.map((entry) => (
@@ -67,13 +81,9 @@ export function Hall() {
         <h2>한 사이트에 계속 쌓여요.</h2>
         <p>코어는 그대로 두고, 매주 기능은 `src/features` 폴더와 레지스트리에만 추가합니다.</p>
         <p className="mono source-path">src/features/registry.ts</p>
-        {SOURCE_URL ? (
-          <a href={SOURCE_URL} rel="noreferrer">
-            저장소 보기
-          </a>
-        ) : (
-          <p className="muted">저장소 주소는 배포할 때 연결해요.</p>
-        )}
+        <a href={repo} rel="noreferrer">
+          GitHub에서 코드 보기
+        </a>
       </aside>
     </div>
   );

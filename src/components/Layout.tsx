@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY } from "@shared/copy";
+import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
 import { LabSwitch } from "./LabSwitch";
 import { Logo } from "./Logo";
@@ -18,10 +19,36 @@ export function Layout() {
   const { pathname } = useLocation();
   const { safe } = useLab();
   const section = TITLES[pathname] ?? (pathname.startsWith("/gallery") ? "박물관" : "MakeItPlz");
+  const repo = sourceUrl();
 
   useEffect(() => {
     document.title = `MakeItPlz — ${section}`;
   }, [section]);
+
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target.matches("input, textarea, select, [contenteditable=true]")) {
+        document.documentElement.dataset.inputFocus = "1";
+      }
+    };
+    const onFocusOut = () => {
+      window.setTimeout(() => {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement) || !active.matches("input, textarea, select, [contenteditable=true]")) {
+          delete document.documentElement.dataset.inputFocus;
+        }
+      }, 0);
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+      delete document.documentElement.dataset.inputFocus;
+    };
+  }, []);
 
   return (
     <>
@@ -70,6 +97,11 @@ export function Layout() {
               {CONTACT.label}
             </a>
             로 남겨 주세요.
+          </p>
+          <p className="footer-source">
+            <a href={repo} rel="noreferrer">
+              GitHub에서 코드 보기
+            </a>
           </p>
         </div>
         <p className="source-pill">소스 공개(읽기 전용)</p>

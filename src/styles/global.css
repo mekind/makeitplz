@@ -14,6 +14,7 @@
   --display: "Space Grotesk", "Pretendard Variable", Pretendard, sans-serif;
   --mono: "JetBrains Mono", "Pretendard Variable", ui-monospace, monospace;
   --header: 76px;
+  --touch: 44px;
   color-scheme: light;
 }
 
@@ -208,6 +209,7 @@ input, select {
 .btn, .vote, .chip, .sort-toggle button, .textish, .lab-fab {
   border: 0;
   border-radius: 14px;
+  min-height: var(--touch);
 }
 .btn { padding: 12px 16px; font-weight: 800; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 .btn-primary { background: var(--orange); color: var(--ink); }
@@ -228,9 +230,13 @@ input, select {
 .chip, .sort-toggle button, .textish {
   background: transparent;
   border: 1px solid var(--border);
-  padding: 8px 12px;
+  padding: 10px 12px;
   font-weight: 700;
   white-space: nowrap;
+  min-height: var(--touch);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .chip { flex: none; }
 .sort-toggle { display: flex; gap: 6px; }
@@ -265,10 +271,15 @@ input, select {
 .badge.shipped { background: var(--orange); color: var(--ink); border-color: transparent; }
 .badge.impossible, .badge.blinded, .badge.pending { color: var(--muted); }
 .badge.operator {
-  background: color-mix(in srgb, var(--ink) 8%, var(--surface));
-  color: var(--ink);
+  background: color-mix(in srgb, var(--text) 10%, var(--surface));
+  color: var(--text);
   border-color: var(--border);
   font-weight: 800;
+}
+html[data-theme="dark"] .badge.operator {
+  background: color-mix(in srgb, var(--lime) 22%, var(--surface));
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--lime) 35%, var(--border));
 }
 .rules-banner {
   border: 1px solid var(--border);
@@ -307,17 +318,34 @@ input, select {
   align-items: center;
 }
 .seed-more .stack { margin-top: 10px; }
-.footer-privacy {
+.footer-privacy,
+.footer-source {
   max-width: 42rem;
   margin-top: 8px;
   font-size: 0.88rem;
   line-height: 1.45;
   color: var(--muted);
 }
+.footer-source a { font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 .pending-queue { margin-top: 4px; }
-.vote { min-height: 46px; padding: 0 14px; background: transparent; border: 1.5px solid var(--border); font-weight: 800; }
+.hero-cta { margin-top: 14px; }
+.propose-more { justify-self: start; }
+.turnstile-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+.candidates-anchor { display: grid; gap: 14px; scroll-margin-top: calc(var(--header) + 12px); }
+.error-box.compact { padding: 12px; }
+.vote { min-height: var(--touch); padding: 0 14px; background: transparent; border: 1.5px solid var(--border); font-weight: 800; }
 .tally { font-size: 12px; color: var(--muted); }
 .textish { background: transparent; color: var(--muted); }
+html[data-input-focus="1"] .lab-dock,
+html[data-input-focus="1"] .pixel-roam {
+  visibility: hidden;
+  pointer-events: none;
+}
 .report-confirm { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 14px; }
 .report-confirm button { border: 0; background: transparent; font-weight: 800; color: var(--orange-word); }
 .feature-error {
@@ -500,15 +528,49 @@ input, select {
   .runner { position: sticky; top: 96px; }
 }
 @media (max-width: 720px) {
-  .header-inner { flex-wrap: wrap; }
-  nav { width: 100%; }
-  nav a { flex: 1; text-align: center; min-height: 44px; }
-  .proposal { grid-template-columns: auto 1fr; }
+  :root { --header: 58px; }
+  .header-inner {
+    flex-wrap: wrap;
+    min-height: var(--header);
+    gap: 8px;
+    padding: 6px 0;
+  }
+  .brand img { width: 36px; height: 36px; }
+  .wordmark { font-size: 18px; }
+  .brand-ko { display: none; }
+  .ship-remain { display: none; }
+  .ship-badge { padding: 6px 10px; font-size: 12px; }
+  nav { width: 100%; gap: 6px; }
+  nav a { flex: 1; text-align: center; min-height: var(--touch); padding: 8px 6px; font-size: 14px; }
+  .shell { padding: 16px 0 120px; }
+  .page-head h1, .hero h1 {
+    font-size: clamp(28px, 9vw, 40px);
+    line-height: 1.05;
+  }
+  .lede { margin-top: 8px; font-size: 15px; line-height: 1.45; }
+  .kicker { margin-bottom: 4px; }
+  .hero { gap: 10px; }
+  .plaza {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  /* 모바일: 후보를 폼보다 앞에 두어 첫 투표 버튼이 접히지 않게 */
+  .plaza > .hero { order: 1; }
+  .plaza > .candidates-anchor { order: 2; }
+  .plaza > .plaza-form { order: 3; }
+  .plaza > .plaza-rules { order: 4; }
+  .rules-summary { display: none; }
+  .rules-banner { padding: 8px 12px; }
+  .propose { padding: 12px; gap: 8px; }
+  .proposal { grid-template-columns: auto 1fr; padding: 12px; gap: 10px; }
   .proposal-actions { grid-column: 1 / -1; }
+  .proposal h3 { font-size: 17px; }
+  .detail { font-size: 14px; }
   .site-footer { flex-direction: column; align-items: start; }
-  .build-bar { border-radius: 18px; flex-wrap: wrap; }
+  .build-bar { border-radius: 18px; flex-wrap: wrap; padding: 8px 12px; font-size: 13px; }
   .propose-row, .guest-form { flex-direction: column; }
-  .propose-row .btn, .guest-form .btn { width: 100%; }
+  .propose-row .btn, .guest-form .btn, .hero-cta .btn { width: 100%; }
   .lab-fab { width: 52px; height: 52px; justify-content: center; padding: 0; }
   .lab-label {
     position: absolute;
