@@ -237,7 +237,10 @@ async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<"d
   // Only promote voting → winner. Never rewrite an already-shipped crown.
   if (winner && winner.status === "voting") {
     await db.batch([
-      db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, winner.id)),
+      db
+        .update(proposals)
+        .set({ status: "winner" })
+        .where(and(eq(proposals.id, winner.id), eq(proposals.status, "voting"))),
       nextWeekInsert,
       ...carryInserts,
       markWeek,
@@ -466,6 +469,8 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
   };
 }
 
+const CARRY_WITHDRAW_COMMENT = "차순위로 제작하게 되어 이번 투표에서 뺐어요.";
+
 const PUBLIC_BUILD_STATUSES = ["voting", "winner", "shipped", "impossible"] as const;
 
 function isPublicBuildStatus(status: string): boolean {
@@ -475,7 +480,10 @@ function isPublicBuildStatus(status: string): boolean {
 function excludedWinnerFrom(rows: ProposalRow[], weekProcessed: boolean): ExcludedWinnerView | null {
   if (!weekProcessed) return null;
   const impossible = rows
-    .filter((row) => row.status === "impossible" && row.voteCount > 0)
+    .filter(
+      (row) =>
+        row.status === "impossible" && row.voteCount > 0 && row.impossibleComment !== CARRY_WITHDRAW_COMMENT,
+    )
     .sort((a, b) => b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt));
   const top = impossible[0];
   if (!top) return null;
@@ -556,12 +564,18 @@ function currentWeekBuildVisible(build: PreviousBuildView, currentVoteOpen: bool
 /** 공개 홈 읽기 전용. rollover/쓰기를 하지 않습니다. 지연 건을 앞에 둡니다. */
 async function loadPreviousBuilds(db: AppDb, current: WeekView, now: Date): Promise<PreviousBuildView[]> {
   const builds: PreviousBuildView[] = [];
-  const currentBuild = await snapshotWeekBuild(db, current.id, now);
-  if (currentBuild && currentWeekBuildVisible(currentBuild, current.voteOpen)) builds.push(currentBuild);
+  if (!current.voteOpen) {
+    const currentBuild = await snapshotWeekBuild(db, current.id, now);
+    if (currentBuild && currentWeekBuildVisible(currentBuild, current.voteOpen)) builds.push(currentBuild);
+  }
   for (let step = 1; step <= BUILD_LOOKBACK_WEEKS; step += 1) {
     const weekId = shiftWeekId(current.id, -7 * step);
     const build = await snapshotWeekBuild(db, weekId, now);
     if (!build) continue;
+    if (step >= 2) {
+      if (build.delayed) builds.push(build);
+      continue;
+    }
     if (previousBuildVisible(build, current.voteOpen)) builds.push(build);
   }
   return builds.sort((a, b) => Number(b.delayed) - Number(a.delayed) || b.weekId.localeCompare(a.weekId));
@@ -926,8 +940,6 @@ export async function restoreProposal(env: MakeItPlzEnv, id: string) {
   await audit(db, "restore", id, "voting");
   return toAdminResolved(db, id);
 }
-
-const CARRY_WITHDRAW_COMMENT = "차순위로 제작하게 되어 이번 투표에서 뺐어요.";
 
 /**
  * After carry, a runner-up may already sit on next week's plaza.

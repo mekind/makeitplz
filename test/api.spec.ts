@@ -1814,6 +1814,91 @@ describe("thursday ship cycle, overlap, and fallback", () => {
     expect(home.previousBuilds?.map((item) => item.title)).toEqual(["밀린 1등", "이번 제작 1등"]);
   });
 
+  it("hides a two-week-old shipped or choosing build unless it is delayed", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-04", { carryProcessed: 1, finalized: 1 });
+    await insertWeek("2027-01-11", { carryProcessed: 1, finalized: 1 });
+    await db.insert(proposals).values([
+      {
+        id: "old-shipped",
+        weekId: "2027-01-04",
+        title: "이미 공개된 1등",
+        titleNorm: "이미 공개된 1등",
+        detail: "",
+        proposerName: "가",
+        status: "shipped",
+        voteCount: 8,
+        carryCount: 0,
+        reportCount: 0,
+        featureId: "w00-pomodoro",
+        shippedAt: "2027-01-14T12:00:00.000Z",
+        createdAt: "2027-01-04T01:00:00.000Z",
+      },
+      {
+        id: "last-win",
+        weekId: "2027-01-11",
+        title: "지난주 제작 1등",
+        titleNorm: "지난주 제작 1등",
+        detail: "",
+        proposerName: "나",
+        status: "winner",
+        voteCount: 5,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-11T01:00:00.000Z",
+      },
+    ]);
+    const voting = new Date("2027-01-19T03:00:00.000Z");
+    let home = await listHome(env, "votes", voting);
+    expect(home.previousBuilds?.map((item) => item.title)).toEqual(["지난주 제작 1등"]);
+
+    await db
+      .update(proposals)
+      .set({ status: "winner", shippedAt: null, featureId: null })
+      .where(eq(proposals.id, "old-shipped"));
+    home = await listHome(env, "votes", voting);
+    expect(home.previousBuilds?.some((item) => item.title === "이미 공개된 1등" && item.delayed)).toBe(true);
+  });
+
+  it("does not treat a withdrawn carry copy as the excluded winner", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-11", { carryProcessed: 1, finalized: 1 });
+    await db.insert(proposals).values([
+      {
+        id: "copy-withdrawn",
+        weekId: "2027-01-11",
+        title: "이월 철회 복사본",
+        titleNorm: "이월 철회 복사본",
+        detail: "",
+        proposerName: "가",
+        status: "impossible",
+        impossibleReason: "policy",
+        impossibleComment: "차순위로 제작하게 되어 이번 투표에서 뺐어요.",
+        voteCount: 12,
+        carryCount: 1,
+        reportCount: 0,
+        createdAt: "2027-01-11T01:00:00.000Z",
+      },
+      {
+        id: "week-win",
+        weekId: "2027-01-11",
+        title: "그 주 1등",
+        titleNorm: "그 주 1등",
+        detail: "",
+        proposerName: "나",
+        status: "winner",
+        voteCount: 4,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-11T02:00:00.000Z",
+      },
+    ]);
+    const home = await listHome(env, "votes", new Date("2027-01-19T03:00:00.000Z"));
+    expect(home.previousBuild?.title).toBe("그 주 1등");
+    expect(home.previousBuild?.excludedWinner).toBeNull();
+    expect(home.previousBuild?.fallback).toBeNull();
+  });
+
   it("does not treat an all-zero excluded candidate as a fallback winner", async () => {
     const db = getDb(env.DB);
     await insertWeek("2027-01-04", { carryProcessed: 1, finalized: 1 });
