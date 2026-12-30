@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Button, FeatureShell } from "@/ui";
 
 const DURATIONS = { focus: 25 * 60, break: 5 * 60 } as const;
 type Mode = keyof typeof DURATIONS;
@@ -104,9 +105,7 @@ export default function Pomodoro() {
   }
 
   return (
-    <section className={away ? "pomo is-away" : "pomo"} aria-label="포모도로 타이머">
-      <p className="kicker">WEEK 0 · 유틸</p>
-      <h2>포모도로 타이머</h2>
+    <FeatureShell kicker="WEEK 0 · 유틸" title="포모도로 타이머" className={away ? "pomo is-away" : "pomo"}>
       <div className="pomo-face">
         <svg viewBox="0 0 220 220" className="pomo-ring" aria-hidden="true">
           <circle cx="110" cy="110" r={radius} className="track" />
@@ -126,20 +125,20 @@ export default function Pomodoro() {
       </div>
       <div className="pomo-actions">
         {running ? (
-          <button type="button" className="btn btn-primary" onClick={pause}>
+          <Button variant="primary" onClick={pause}>
             일시정지
-          </button>
+          </Button>
         ) : (
-          <button type="button" className="btn btn-primary" onClick={start}>
+          <Button variant="primary" onClick={start}>
             시작
-          </button>
+          </Button>
         )}
-        <button type="button" className="btn btn-ghost" onClick={reset}>
+        <Button variant="ghost" onClick={reset}>
           리셋
-        </button>
+        </Button>
       </div>
       {message ? <p className="pomo-done">{message}</p> : null}
       {distractions > 0 ? <p className="badge impossible">딴짓 감지 {distractions}</p> : <p className="muted">탭을 벗어나면 집중 중에만 기록해요.</p>}
-    </section>
+    </FeatureShell>
   );
 }

@@ -6,6 +6,7 @@ import { formatKst } from "@shared/week";
 import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
 import { featureById, features, type FeatureModule } from "@/features/registry";
 import { OperatorBadge } from "@/components/OperatorBadge";
+import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
 type Filter = (typeof FILTERS)[number];
@@ -35,18 +36,14 @@ export function Gallery() {
 
   return (
     <div className="stack">
-      <header className="page-head">
-        <p className="kicker">MUSEUM</p>
-        <h1>박물관</h1>
-        <p className="lede">일요일마다 쌓인 기능이에요. 고르면 바로 실행돼요.</p>
-      </header>
-      <div className="chips" aria-label="구역">
+      <PageHeader kicker="MUSEUM" title="박물관" lede="일요일마다 쌓인 기능이에요. 고르면 바로 실행돼요." />
+      <Tabs label="구역" className="gallery-tabs">
         {FILTERS.map((item) => (
-          <button key={item} type="button" className={filter === item ? "chip on" : "chip"} onClick={() => setFilter(item)}>
+          <Tab key={item} active={filter === item} onClick={() => setFilter(item)}>
             {FILTER_LABEL[item]}
-          </button>
+          </Tab>
         ))}
-      </div>
+      </Tabs>
       <div className="gallery-layout">
         <div className="feature-list">
           {visible.map((feature) => (
@@ -56,7 +53,7 @@ export function Gallery() {
               className={feature.id === selected?.id ? "feature-card on" : "feature-card"}
               onClick={() => navigate(`/gallery/${feature.id}`)}
             >
-              <span className="kicker">
+              <span className="ui-kicker">
                 WEEK {feature.week} · {CATEGORY_LABEL[feature.category]}
               </span>
               <strong>{feature.title}</strong>
@@ -82,7 +79,7 @@ export function Gallery() {
           ))}
         </div>
         <div id="runner" className="runner">
-          {selected ? <FeatureRunner key={selected.id} feature={selected} /> : <p className="empty">카드를 고르면 여기서 실행돼요.</p>}
+          {selected ? <FeatureRunner key={selected.id} feature={selected} /> : <EmptyState>카드를 고르면 여기서 실행돼요.</EmptyState>}
         </div>
       </div>
     </div>
