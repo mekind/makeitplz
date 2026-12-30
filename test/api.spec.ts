@@ -685,6 +685,63 @@ describe("admin rollover ties", () => {
     expect((await db.select().from(proposals).where(eq(proposals.weekId, "2002-01-14"))).length).toBe(2);
   });
 
+  it("Admin load's automatic rollover never picks a tie winner and stays idempotent", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2004-02-02",
+      label: "2004.02.02 주",
+      startsAt: "2004-02-01T15:00:00.000Z",
+      voteDeadlineAt: "2004-02-06T14:59:59.000Z",
+      shipsAt: "2004-02-08T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      { id: "load-tie-a", weekId: "2004-02-02", title: "로드 동점 A", titleNorm: "로드 동점 A", detail: "", proposerName: "가", status: "voting", voteCount: 5, carryCount: 0, reportCount: 0, createdAt: "2004-02-02T01:00:00.000Z" },
+      { id: "load-tie-b", weekId: "2004-02-02", title: "로드 동점 B", titleNorm: "로드 동점 B", detail: "", proposerName: "나", status: "voting", voteCount: 5, carryCount: 0, reportCount: 0, createdAt: "2004-02-02T02:00:00.000Z" },
+    ]);
+
+    // Mirrors src/pages/Admin.tsx load(): POST /api/admin/rollover then GET overview, repeatedly.
+    async function adminLoad() {
+      const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+      expect(rolled.status).toBe(200);
+      const overview = await call("/api/admin/overview");
+      expect(overview.status).toBe(200);
+      return overview;
+    }
+
+    for (let i = 0; i < 3; i += 1) {
+      const overview = await adminLoad();
+      const pending = (overview.json?.pendingTies ?? []) as { weekId: string; candidates: { id: string }[] }[];
+      const tie = pending.find((item) => item.weekId === "2004-02-02");
+      expect(tie?.candidates.map((item) => item.id).sort()).toEqual(["load-tie-a", "load-tie-b"]);
+
+      const week = await db.select().from(weeks).where(eq(weeks.id, "2004-02-02"));
+      expect(week[0]?.carryProcessed).toBe(0);
+      expect(week[0]?.finalized).toBe(0);
+      const rows = await db.select().from(proposals).where(eq(proposals.weekId, "2004-02-02"));
+      expect(rows.every((row) => row.status === "voting")).toBe(true);
+      expect(rows.some((row) => row.status === "winner")).toBe(false);
+      expect((await db.select().from(proposals).where(eq(proposals.weekId, "2004-02-09"))).length).toBe(0);
+    }
+
+    const picked = await call("/api/admin/proposals/load-tie-a/winner", { method: "POST", body: "{}" });
+    expect(picked.status).toBe(200);
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2004-02-02")))[0]?.carryProcessed).toBe(1);
+    expect((await db.select().from(proposals).where(eq(proposals.id, "load-tie-a")))[0]?.status).toBe("winner");
+    expect((await db.select().from(proposals).where(eq(proposals.weekId, "2004-02-09"))).map((row) => row.title)).toEqual(["로드 동점 B"]);
+
+    // After the operator picks, further Admin opens must not re-pick or double-carry.
+    for (let i = 0; i < 2; i += 1) {
+      const overview = await adminLoad();
+      const pending = (overview.json?.pendingTies ?? []) as { weekId: string }[];
+      expect(pending.some((item) => item.weekId === "2004-02-02")).toBe(false);
+      expect((await db.select().from(weeks).where(eq(weeks.id, "2004-02-02")))[0]?.carryProcessed).toBe(1);
+      expect((await db.select().from(proposals).where(eq(proposals.id, "load-tie-a")))[0]?.status).toBe("winner");
+      expect((await db.select().from(proposals).where(eq(proposals.weekId, "2004-02-09"))).length).toBe(1);
+    }
+  });
+
   it("still auto-picks a clear winner and keeps all-zero skip", async () => {
     const db = getDb(env.DB);
     await db.insert(weeks).values({

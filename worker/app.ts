@@ -212,6 +212,7 @@ app.get("/api/admin/overview", async (c) => {
   return c.json(await adminOverview(c.env, access.devBypass));
 });
 
+/** Admin load() calls this on every /admin open. Tie weeks stay unprocessed (no auto-winner). */
 app.post("/api/admin/rollover", async (c) => {
   await prepareDb(c.env);
   await withStep("audit_rollover", () => auditRollover(c.env));

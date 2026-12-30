@@ -56,6 +56,11 @@ export function Admin() {
   const [target, setTarget] = useState<string | null>(null);
   const [token, setToken] = useState("");
 
+  /**
+   * /admin 열릴 때마다 rollover를 먼저 돌립니다.
+   * 동점 주는 승자를 자동으로 고르지 않고 carryProcessed를 그대로 둡니다(멱등).
+   * 운영자가 동점 후보를 고른 뒤에는 이미 finalize된 주라 반복 호출해도 이월이 늘지 않습니다.
+   */
   async function load(): Promise<void> {
     await api("/api/admin/rollover", { method: "POST", body: "{}" });
     const next = await api<Overview>("/api/admin/overview");
