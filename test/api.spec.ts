@@ -6,7 +6,15 @@ import app from "../worker/app";
 import { getDb } from "../worker/db/client";
 import { proposals, weeks } from "../worker/db/schema";
 import type { MakeItPlzEnv } from "../worker/env";
-import { prepareDb } from "../worker/services";
+import { shareDescription } from "../shared/copy";
+import {
+  approveProposal,
+  prepareDb,
+  resolveOperatorMade,
+  resolvePlazaBuildPhase,
+  selectRolloverDecision,
+} from "../worker/services";
+import { currentWeek, submissionWeek } from "../shared/week";
 import { createD1 } from "./d1";
 
 interface Jar {
@@ -544,6 +552,96 @@ describe("proposals, votes, moderation, guestbook", () => {
     expect(listed.json?.entries.some((entry: { id: string }) => entry.id === guestId)).toBe(false);
   });
 
+  it("keeps pending proposals through rollover and places late approvals on the open voting week", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2005-01-03",
+      label: "2005.01.03 주",
+      startsAt: "2005-01-02T15:00:00.000Z",
+      voteDeadlineAt: "2005-01-07T14:59:59.000Z",
+      shipsAt: "2005-01-09T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      {
+        id: "pend-late",
+        weekId: "2005-01-03",
+        title: "늦은 승인 후보",
+        titleNorm: "늦은 승인 후보",
+        detail: "",
+        proposerName: "대기",
+        status: "pending",
+        voteCount: 0,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2005-01-03T01:00:00.000Z",
+      },
+      {
+        id: "vote-late-a",
+        weekId: "2005-01-03",
+        title: "마감 투표 A",
+        titleNorm: "마감 투표 A",
+        detail: "",
+        proposerName: "가",
+        status: "voting",
+        voteCount: 3,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2005-01-03T02:00:00.000Z",
+      },
+      {
+        id: "vote-late-b",
+        weekId: "2005-01-03",
+        title: "마감 투표 B",
+        titleNorm: "마감 투표 B",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 1,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2005-01-03T03:00:00.000Z",
+      },
+    ]);
+
+    const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(rolled.status).toBe(200);
+    const stillPending = await db.select().from(proposals).where(eq(proposals.id, "pend-late"));
+    expect(stillPending[0]?.status).toBe("pending");
+    expect(stillPending[0]?.weekId).toBe("2005-01-03");
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2005-01-03")))[0]?.carryProcessed).toBe(1);
+
+    const expected = submissionWeek();
+    const approved = await call("/api/admin/proposals/pend-late/approve", { method: "POST", body: "{}" });
+    expect(approved.status).toBe(200);
+    expect(approved.json?.proposal.status).toBe("voting");
+    expect(approved.json?.proposal.weekId).toBe(expected.id);
+    expect(approved.json?.proposal.carryCount).toBe(0);
+    expect(approved.json?.proposal.carryRank).toBeNull();
+    expect(approved.json?.placedInWeekId).toBe(expected.id);
+    expect(approved.json?.relocated).toBe(true);
+  });
+
+  it("approves in place before the week's vote deadline", async () => {
+    await call("/api/admin/settings", { method: "POST", body: JSON.stringify({ requireApproval: true }) });
+    const created = await call("/api/proposals", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.60" },
+      body: JSON.stringify({ title: "마감 전 승인" }),
+    });
+    const id = created.json?.proposal.id as string;
+    const weekId = created.json?.proposal.weekId as string;
+    expect(created.json?.proposal.status).toBe("pending");
+
+    const approved = await call(`/api/admin/proposals/${id}/approve`, { method: "POST", body: "{}" });
+    expect(approved.status).toBe(200);
+    expect(approved.json?.proposal.status).toBe("voting");
+    expect(approved.json?.proposal.weekId).toBe(weekId);
+    expect(approved.json?.relocated).toBe(false);
+    expect(approved.json?.placedInWeekId).toBe(weekId);
+  });
+
   it("skips a week winner when every candidate has zero votes", async () => {
     const db = getDb(env.DB);
     await db.insert(weeks).values({
@@ -574,24 +672,593 @@ describe("proposals, votes, moderation, guestbook", () => {
   });
 });
 
-describe("selectRolloverWinner", () => {
+describe("plaza build phase and shipped crown", () => {
+  it("reports pending_leader before rollover and shipped after ship without needing admin rollover", async () => {
+    expect(
+      resolvePlazaBuildPhase(false, true, [
+        { id: "a", status: "voting", voteCount: 5, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+        { id: "b", status: "voting", voteCount: 2, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("pending_leader");
+    expect(
+      resolvePlazaBuildPhase(false, true, [
+        { id: "a", status: "winner", voteCount: 5, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("winner");
+    expect(
+      resolvePlazaBuildPhase(false, false, [
+        { id: "a", status: "shipped", voteCount: 5, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+        { id: "b", status: "voting", voteCount: 9, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("shipped");
+    expect(
+      resolvePlazaBuildPhase(false, true, [
+        { id: "a", status: "voting", voteCount: 0, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("no_winner");
+    expect(
+      resolvePlazaBuildPhase(false, true, [
+        { id: "a", status: "voting", voteCount: 3, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+        { id: "b", status: "voting", voteCount: 3, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("tie");
+  });
+
+  it("does not crown a second winner when a shipped row already settled the week", async () => {
+    const decision = selectRolloverDecision([
+      { id: "shipped-one", status: "shipped", voteCount: 2, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      { id: "other", status: "voting", voteCount: 99, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+    ]);
+    expect(decision.kind).toBe("winner");
+    if (decision.kind === "winner") expect(decision.winner.id).toBe("shipped-one");
+
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2009-01-05",
+      label: "2009.01.05 주",
+      startsAt: "2009-01-04T15:00:00.000Z",
+      voteDeadlineAt: "2009-01-09T14:59:59.000Z",
+      shipsAt: "2009-01-11T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      {
+        id: "tie-ship-a",
+        weekId: "2009-01-05",
+        title: "동점 후 배포",
+        titleNorm: "동점 후 배포",
+        detail: "",
+        proposerName: "가",
+        status: "shipped",
+        voteCount: 4,
+        carryCount: 0,
+        reportCount: 0,
+        featureId: "w00-pomodoro",
+        shippedAt: "2009-01-11T12:00:00.000Z",
+        createdAt: "2009-01-05T01:00:00.000Z",
+      },
+      {
+        id: "tie-ship-b",
+        weekId: "2009-01-05",
+        title: "다른 동점",
+        titleNorm: "다른 동점",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 4,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2009-01-05T02:00:00.000Z",
+      },
+      {
+        id: "tie-ship-c",
+        weekId: "2009-01-05",
+        title: "표 많은 후보",
+        titleNorm: "표 많은 후보",
+        detail: "",
+        proposerName: "다",
+        status: "voting",
+        voteCount: 20,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2009-01-05T03:00:00.000Z",
+      },
+    ]);
+
+    const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(rolled.status).toBe(200);
+    expect((await db.select().from(proposals).where(eq(proposals.id, "tie-ship-a")))[0]?.status).toBe("shipped");
+    expect((await db.select().from(proposals).where(eq(proposals.id, "tie-ship-c")))[0]?.status).toBe("voting");
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2009-01-05")))[0]?.carryProcessed).toBe(1);
+    const carried = await db.select().from(proposals).where(eq(proposals.weekId, "2009-01-12"));
+    expect(carried.map((row) => row.title).sort()).toEqual(["다른 동점", "표 많은 후보"]);
+  });
+});
+
+describe("selectRolloverDecision", () => {
   it("does not invent a winner from an all-zero field", async () => {
-    const { selectRolloverWinner } = await import("../worker/services");
-    const { winner, ranked } = selectRolloverWinner([
+    const { selectRolloverDecision, selectRolloverWinner } = await import("../worker/services");
+    const decision = selectRolloverDecision([
       { id: "a", status: "voting", voteCount: 0, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
       { id: "b", status: "voting", voteCount: 0, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
     ]);
-    expect(ranked).toHaveLength(2);
-    expect(winner).toBeUndefined();
+    expect(decision.kind).toBe("none");
+    expect(decision.ranked).toHaveLength(2);
+    expect(selectRolloverWinner(decision.ranked).winner).toBeUndefined();
   });
 
   it("keeps an explicit winner even at zero votes", async () => {
-    const { selectRolloverWinner } = await import("../worker/services");
-    const { winner } = selectRolloverWinner([
+    const { selectRolloverDecision } = await import("../worker/services");
+    const decision = selectRolloverDecision([
       { id: "a", status: "winner", voteCount: 0, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
       { id: "b", status: "voting", voteCount: 0, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
     ]);
-    expect(winner?.id).toBe("a");
+    expect(decision.kind).toBe("winner");
+    if (decision.kind === "winner") expect(decision.winner.id).toBe("a");
+  });
+
+  it("picks a unique top vote-getter", async () => {
+    const { selectRolloverDecision } = await import("../worker/services");
+    const decision = selectRolloverDecision([
+      { id: "a", status: "voting", voteCount: 5, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      { id: "b", status: "voting", voteCount: 3, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+    ]);
+    expect(decision.kind).toBe("winner");
+    if (decision.kind === "winner") expect(decision.winner.id).toBe("a");
+  });
+
+  it("reports a tie when two or more share the top vote count", async () => {
+    const { selectRolloverDecision } = await import("../worker/services");
+    const decision = selectRolloverDecision([
+      { id: "a", status: "voting", voteCount: 4, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      { id: "b", status: "voting", voteCount: 4, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      { id: "c", status: "voting", voteCount: 1, createdAt: "2026-01-01T02:00:00.000Z", carryCount: 0 },
+    ]);
+    expect(decision.kind).toBe("tie");
+    if (decision.kind === "tie") {
+      expect(decision.topVotes).toBe(4);
+      expect(decision.tied.map((row) => row.id).sort()).toEqual(["a", "b"]);
+    }
+  });
+});
+
+describe("admin rollover ties", () => {
+  it("leaves a tied week unprocessed until the operator picks a tied candidate", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2002-01-07",
+      label: "2002.01.07 주",
+      startsAt: "2002-01-06T15:00:00.000Z",
+      voteDeadlineAt: "2002-01-11T14:59:59.000Z",
+      shipsAt: "2002-01-13T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      { id: "tie-a", weekId: "2002-01-07", title: "동점 A", titleNorm: "동점 A", detail: "", proposerName: "가", status: "voting", voteCount: 6, carryCount: 0, reportCount: 0, createdAt: "2002-01-07T01:00:00.000Z" },
+      { id: "tie-b", weekId: "2002-01-07", title: "동점 B", titleNorm: "동점 B", detail: "", proposerName: "나", status: "voting", voteCount: 6, carryCount: 0, reportCount: 0, createdAt: "2002-01-07T02:00:00.000Z" },
+      { id: "tie-c", weekId: "2002-01-07", title: "차점 C", titleNorm: "차점 C", detail: "", proposerName: "다", status: "voting", voteCount: 2, carryCount: 0, reportCount: 0, createdAt: "2002-01-07T03:00:00.000Z" },
+    ]);
+
+    const first = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(first.status).toBe(200);
+    const weekAfter = await db.select().from(weeks).where(eq(weeks.id, "2002-01-07"));
+    expect(weekAfter[0]?.carryProcessed).toBe(0);
+    expect(weekAfter[0]?.finalized).toBe(0);
+    const statuses = await db.select().from(proposals).where(eq(proposals.weekId, "2002-01-07"));
+    expect(statuses.every((row) => row.status === "voting")).toBe(true);
+    expect((await db.select().from(proposals).where(eq(proposals.weekId, "2002-01-14"))).length).toBe(0);
+
+    const overview = await call("/api/admin/overview");
+    expect(overview.status).toBe(200);
+    const pending = overview.json?.pendingTies as { weekId: string; topVotes: number; candidates: { id: string }[] }[];
+    const tie = pending.find((item) => item.weekId === "2002-01-07");
+    expect(tie?.topVotes).toBe(6);
+    expect(tie?.candidates.map((item) => item.id).sort()).toEqual(["tie-a", "tie-b"]);
+
+    const rejected = await call("/api/admin/proposals/tie-c/winner", { method: "POST", body: "{}" });
+    expect(rejected.status).toBe(409);
+    expect(rejected.json?.code).toBe("tie_only");
+
+    const secondRollover = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(secondRollover.status).toBe(200);
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2002-01-07")))[0]?.carryProcessed).toBe(0);
+
+    const resolved = await call("/api/admin/proposals/tie-b/winner", { method: "POST", body: "{}" });
+    expect(resolved.status).toBe(200);
+    expect(resolved.json?.proposal.status).toBe("winner");
+    const weekDone = await db.select().from(weeks).where(eq(weeks.id, "2002-01-07"));
+    expect(weekDone[0]?.carryProcessed).toBe(1);
+    expect(weekDone[0]?.finalized).toBe(1);
+    const winner = await db.select().from(proposals).where(eq(proposals.id, "tie-b"));
+    expect(winner[0]?.status).toBe("winner");
+    const carried = await db.select().from(proposals).where(eq(proposals.weekId, "2002-01-14"));
+    expect(carried.map((row) => row.title).sort()).toEqual(["동점 A", "차점 C"]);
+    expect(carried.every((row) => row.voteCount === 0 && row.carryCount === 1)).toBe(true);
+
+    const after = await call("/api/admin/overview");
+    const remainingTies = (after.json?.pendingTies ?? []) as { weekId: string }[];
+    expect(remainingTies.some((item) => item.weekId === "2002-01-07")).toBe(false);
+
+    const again = await call("/api/admin/proposals/tie-b/winner", { method: "POST", body: "{}" });
+    expect(again.status).toBe(200);
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2002-01-07")))[0]?.carryProcessed).toBe(1);
+    expect((await db.select().from(proposals).where(eq(proposals.weekId, "2002-01-14"))).length).toBe(2);
+  });
+
+  it("Admin load's automatic rollover never picks a tie winner and stays idempotent", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2004-02-02",
+      label: "2004.02.02 주",
+      startsAt: "2004-02-01T15:00:00.000Z",
+      voteDeadlineAt: "2004-02-06T14:59:59.000Z",
+      shipsAt: "2004-02-08T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      { id: "load-tie-a", weekId: "2004-02-02", title: "로드 동점 A", titleNorm: "로드 동점 A", detail: "", proposerName: "가", status: "voting", voteCount: 5, carryCount: 0, reportCount: 0, createdAt: "2004-02-02T01:00:00.000Z" },
+      { id: "load-tie-b", weekId: "2004-02-02", title: "로드 동점 B", titleNorm: "로드 동점 B", detail: "", proposerName: "나", status: "voting", voteCount: 5, carryCount: 0, reportCount: 0, createdAt: "2004-02-02T02:00:00.000Z" },
+    ]);
+
+    // Mirrors src/pages/Admin.tsx load(): POST /api/admin/rollover then GET overview, repeatedly.
+    async function adminLoad() {
+      const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+      expect(rolled.status).toBe(200);
+      const overview = await call("/api/admin/overview");
+      expect(overview.status).toBe(200);
+      return overview;
+    }
+
+    for (let i = 0; i < 3; i += 1) {
+      const overview = await adminLoad();
+      const pending = (overview.json?.pendingTies ?? []) as { weekId: string; candidates: { id: string }[] }[];
+      const tie = pending.find((item) => item.weekId === "2004-02-02");
+      expect(tie?.candidates.map((item) => item.id).sort()).toEqual(["load-tie-a", "load-tie-b"]);
+
+      const week = await db.select().from(weeks).where(eq(weeks.id, "2004-02-02"));
+      expect(week[0]?.carryProcessed).toBe(0);
+      expect(week[0]?.finalized).toBe(0);
+      const rows = await db.select().from(proposals).where(eq(proposals.weekId, "2004-02-02"));
+      expect(rows.every((row) => row.status === "voting")).toBe(true);
+      expect(rows.some((row) => row.status === "winner")).toBe(false);
+      expect((await db.select().from(proposals).where(eq(proposals.weekId, "2004-02-09"))).length).toBe(0);
+    }
+
+    const picked = await call("/api/admin/proposals/load-tie-a/winner", { method: "POST", body: "{}" });
+    expect(picked.status).toBe(200);
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2004-02-02")))[0]?.carryProcessed).toBe(1);
+    expect((await db.select().from(proposals).where(eq(proposals.id, "load-tie-a")))[0]?.status).toBe("winner");
+    expect((await db.select().from(proposals).where(eq(proposals.weekId, "2004-02-09"))).map((row) => row.title)).toEqual(["로드 동점 B"]);
+
+    // After the operator picks, further Admin opens must not re-pick or double-carry.
+    for (let i = 0; i < 2; i += 1) {
+      const overview = await adminLoad();
+      const pending = (overview.json?.pendingTies ?? []) as { weekId: string }[];
+      expect(pending.some((item) => item.weekId === "2004-02-02")).toBe(false);
+      expect((await db.select().from(weeks).where(eq(weeks.id, "2004-02-02")))[0]?.carryProcessed).toBe(1);
+      expect((await db.select().from(proposals).where(eq(proposals.id, "load-tie-a")))[0]?.status).toBe("winner");
+      expect((await db.select().from(proposals).where(eq(proposals.weekId, "2004-02-09"))).length).toBe(1);
+    }
+  });
+
+  it("still auto-picks a clear winner and keeps all-zero skip", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2003-01-06",
+      label: "2003.01.06 주",
+      startsAt: "2003-01-05T15:00:00.000Z",
+      voteDeadlineAt: "2003-01-10T14:59:59.000Z",
+      shipsAt: "2003-01-12T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      { id: "clear-a", weekId: "2003-01-06", title: "단독 1등", titleNorm: "단독 1등", detail: "", proposerName: "가", status: "voting", voteCount: 9, carryCount: 0, reportCount: 0, createdAt: "2003-01-06T01:00:00.000Z" },
+      { id: "clear-b", weekId: "2003-01-06", title: "2등", titleNorm: "2등", detail: "", proposerName: "나", status: "voting", voteCount: 4, carryCount: 0, reportCount: 0, createdAt: "2003-01-06T02:00:00.000Z" },
+    ]);
+    const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(rolled.status).toBe(200);
+    expect((await db.select().from(proposals).where(eq(proposals.id, "clear-a")))[0]?.status).toBe("winner");
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2003-01-06")))[0]?.carryProcessed).toBe(1);
+    expect((await db.select().from(proposals).where(eq(proposals.weekId, "2003-01-13"))).map((row) => row.title)).toEqual(["2등"]);
+  });
+});
+
+describe("operator carry badge lineage", () => {
+  it("keeps operatorMade through first and second carry, ignoring visitor nicknames", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2008-01-07",
+      label: "2008.01.07 주",
+      startsAt: "2008-01-06T15:00:00.000Z",
+      voteDeadlineAt: "2008-01-11T14:59:59.000Z",
+      shipsAt: "2008-01-13T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      {
+        id: "seed-candidate-lunch",
+        weekId: "2008-01-07",
+        title: "점심 메뉴 룰렛",
+        titleNorm: "점심 메뉴 룰렛",
+        detail: "돌리기",
+        proposerName: "운영자",
+        status: "voting",
+        voteCount: 4,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2008-01-07T01:00:00.000Z",
+      },
+      {
+        id: "seed-candidate-terminal",
+        weekId: "2008-01-07",
+        title: "바쁜 척 가짜 터미널",
+        titleNorm: "바쁜 척 가짜 터미널",
+        detail: "컴파일",
+        proposerName: "운영자",
+        status: "voting",
+        voteCount: 3,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2008-01-07T02:00:00.000Z",
+      },
+      {
+        id: "visitor-top",
+        weekId: "2008-01-07",
+        title: "방문자 1등",
+        titleNorm: "방문자 1등",
+        detail: "",
+        proposerName: "운영자", // spoofed nickname — must not get operatorMade
+        status: "voting",
+        voteCount: 10,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2008-01-07T03:00:00.000Z",
+      },
+    ]);
+
+    const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(rolled.status).toBe(200);
+
+    const carried = await db.select().from(proposals).where(eq(proposals.weekId, "2008-01-14"));
+    expect(carried).toHaveLength(2);
+    expect(carried.every((row) => row.carryCount === 1)).toBe(true);
+    expect(carried.every((row) => !row.id.startsWith("seed-"))).toBe(true);
+
+    // Point home week to the carry week by inserting as if it were current — query ancestry via resolveOperatorMade.
+    for (const row of carried) {
+      expect(await resolveOperatorMade(db, row)).toBe(true);
+    }
+    const spoof = (await db.select().from(proposals).where(eq(proposals.id, "visitor-top")))[0]!;
+    expect(await resolveOperatorMade(db, spoof)).toBe(false);
+
+    // Second carry: rollover already created 2008-01-14 — reopen it past deadline with votes.
+    await db
+      .update(weeks)
+      .set({
+        carryProcessed: 0,
+        finalized: 0,
+        voteDeadlineAt: "2008-01-18T14:59:59.000Z",
+        shipsAt: "2008-01-20T12:00:00.000Z",
+      })
+      .where(eq(weeks.id, "2008-01-14"));
+
+    const firstCarry = carried[0]!;
+    const secondCarry = carried[1]!;
+    await db.update(proposals).set({ voteCount: 7 }).where(eq(proposals.id, firstCarry.id));
+    await db.update(proposals).set({ voteCount: 2 }).where(eq(proposals.id, secondCarry.id));
+    await db.insert(proposals).values({
+      id: "other-visitor",
+      weekId: "2008-01-14",
+      title: "다른 방문",
+      titleNorm: "다른 방문",
+      detail: "",
+      proposerName: "누군가",
+      status: "voting",
+      voteCount: 9,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2008-01-14T04:00:00.000Z",
+    });
+
+    const rolled2 = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(rolled2.status).toBe(200);
+    const secondGen = await db.select().from(proposals).where(eq(proposals.weekId, "2008-01-21"));
+    const opSecond = secondGen.filter((row) => row.sourceProposalId === firstCarry.id || row.sourceProposalId === secondCarry.id);
+    expect(opSecond.length).toBeGreaterThanOrEqual(1);
+    for (const row of opSecond) {
+      expect(row.carryCount).toBe(2);
+      expect(await resolveOperatorMade(db, row)).toBe(true);
+    }
+
+    // Ship a second-carry operator row and confirm hall.operatorMade
+    const toShip = opSecond[0]!;
+    await db.update(proposals).set({ status: "shipped", shippedAt: "2008-01-20T12:00:00.000Z", featureId: "w00-pomodoro" }).where(eq(proposals.id, toShip.id));
+    const hall = await call("/api/hall");
+    const entry = (hall.json?.entries as { proposalId: string; operatorMade: boolean }[]).find((item) => item.proposalId === toShip.id);
+    expect(entry?.operatorMade).toBe(true);
+
+    expect(shareDescription("운영자", true)).toBe("운영자가 올린 예시 후보예요. 말만 해요. 일요일에 만들어요.");
+  });
+});
+
+describe("late proposal approval", () => {
+  it("places approvals between Fri 23:59 and Sun 21:00 KST onto the next week", async () => {
+    const db = getDb(env.DB);
+    // prepareDb already created the 2026-12-28 week row (current week on Dec 30).
+    await db.insert(proposals).values({
+      id: "pend-weekend",
+      weekId: "2026-12-28",
+      title: "주말 승인",
+      titleNorm: "주말 승인",
+      detail: "",
+      proposerName: "대기",
+      status: "pending",
+      voteCount: 0,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2026-12-29T01:00:00.000Z",
+    });
+
+    const saturday = new Date("2027-01-02T06:00:00.000Z"); // Sat 15:00 KST
+    expect(currentWeek(saturday).id).toBe("2026-12-28");
+    expect(currentWeek(saturday).voteOpen).toBe(false);
+    expect(submissionWeek(saturday).id).toBe("2027-01-04");
+
+    const result = await approveProposal(env, "pend-weekend", saturday);
+    expect(result.relocated).toBe(true);
+    expect(result.placedInWeekId).toBe("2027-01-04");
+    expect(result.proposal.status).toBe("voting");
+    expect(result.proposal.carryCount).toBe(0);
+    expect(result.proposal.carryRank).toBeNull();
+    const row = (await db.select().from(proposals).where(eq(proposals.id, "pend-weekend")))[0];
+    expect(row?.weekId).toBe("2027-01-04");
+    expect(row?.carryCount).toBe(0);
+  });
+
+  it("places approvals after Sunday 21:00 KST onto the newly opened week", async () => {
+    const db = getDb(env.DB);
+    await db.insert(proposals).values({
+      id: "pend-after-ship",
+      weekId: "2026-12-28",
+      title: "배포 후 승인",
+      titleNorm: "배포 후 승인",
+      detail: "",
+      proposerName: "대기",
+      status: "pending",
+      voteCount: 0,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2026-12-29T01:00:00.000Z",
+    });
+
+    const afterShip = new Date("2027-01-03T12:00:00.000Z"); // Sun 21:00 KST — rolls to next week
+    expect(currentWeek(afterShip).id).toBe("2027-01-04");
+    expect(submissionWeek(afterShip).id).toBe("2027-01-04");
+
+    const result = await approveProposal(env, "pend-after-ship", afterShip);
+    expect(result.relocated).toBe(true);
+    expect(result.placedInWeekId).toBe("2027-01-04");
+    expect(result.proposal.carryCount).toBe(0);
+  });
+
+  it("rejects duplicate titles in the target week and leaves the proposal pending", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2006-01-02",
+      label: "2006.01.02 주",
+      startsAt: "2006-01-01T15:00:00.000Z",
+      voteDeadlineAt: "2006-01-06T14:59:59.000Z",
+      shipsAt: "2006-01-08T12:00:00.000Z",
+      carryProcessed: 1,
+      finalized: 1,
+    });
+    const open = submissionWeek();
+    await db.insert(proposals).values([
+      {
+        id: "dup-existing",
+        weekId: open.id,
+        title: "중복 제목",
+        titleNorm: "중복 제목",
+        detail: "",
+        proposerName: "기존",
+        status: "voting",
+        voteCount: 2,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2026-01-01T01:00:00.000Z",
+      },
+      {
+        id: "dup-pending",
+        weekId: "2006-01-02",
+        title: "중복 제목",
+        titleNorm: "중복 제목",
+        detail: "",
+        proposerName: "대기",
+        status: "pending",
+        voteCount: 0,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2006-01-02T01:00:00.000Z",
+      },
+    ]);
+
+    const failed = await call("/api/admin/proposals/dup-pending/approve", { method: "POST", body: "{}" });
+    expect(failed.status).toBe(409);
+    expect(failed.json?.code).toBe("duplicate_title");
+    const still = (await db.select().from(proposals).where(eq(proposals.id, "dup-pending")))[0];
+    expect(still?.status).toBe("pending");
+    expect(still?.weekId).toBe("2006-01-02");
+  });
+
+  it("does not consume carry slots when a late approval lands on the open week", async () => {
+    const db = getDb(env.DB);
+    const open = submissionWeek();
+    await db.insert(proposals).values([
+      {
+        id: "already-carried-2",
+        weekId: open.id,
+        title: "이월 2위",
+        titleNorm: "이월 2위",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 0,
+        carryCount: 1,
+        carryRank: 2,
+        reportCount: 0,
+        createdAt: "2026-01-01T01:00:00.000Z",
+      },
+      {
+        id: "already-carried-3",
+        weekId: open.id,
+        title: "이월 3위",
+        titleNorm: "이월 3위",
+        detail: "",
+        proposerName: "다",
+        status: "voting",
+        voteCount: 0,
+        carryCount: 1,
+        carryRank: 3,
+        reportCount: 0,
+        createdAt: "2026-01-01T02:00:00.000Z",
+      },
+    ]);
+    await db.insert(weeks).values({
+      id: "2007-01-01",
+      label: "2007.01.01 주",
+      startsAt: "2006-12-31T15:00:00.000Z",
+      voteDeadlineAt: "2007-01-05T14:59:59.000Z",
+      shipsAt: "2007-01-07T12:00:00.000Z",
+      carryProcessed: 1,
+      finalized: 1,
+    });
+    await db.insert(proposals).values({
+      id: "pend-fresh",
+      weekId: "2007-01-01",
+      title: "신선 승인",
+      titleNorm: "신선 승인",
+      detail: "",
+      proposerName: "대기",
+      status: "pending",
+      voteCount: 0,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2007-01-01T04:00:00.000Z",
+    });
+
+    const approved = await call("/api/admin/proposals/pend-fresh/approve", { method: "POST", body: "{}" });
+    expect(approved.status).toBe(200);
+    expect(approved.json?.placedInWeekId).toBe(open.id);
+    expect(approved.json?.proposal.carryCount).toBe(0);
+    expect(approved.json?.proposal.carryRank).toBeNull();
+    const carriedStill = await db.select().from(proposals).where(eq(proposals.weekId, open.id));
+    expect(carriedStill.filter((row) => row.carryCount === 1)).toHaveLength(2);
+    expect(carriedStill.find((row) => row.id === "pend-fresh")?.carryCount).toBe(0);
   });
 });
 

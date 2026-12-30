@@ -1,5 +1,32 @@
 import { describe, expect, it } from "vitest";
+import { isOperatorOrigin, isOperatorProposalId, shareDescription } from "../shared/copy";
 import { currentWeek } from "../shared/week";
+
+describe("operator origin and share copy", () => {
+  it("detects seed ids and walks sourceProposalId chains without trusting proposerName", () => {
+    expect(isOperatorProposalId("seed-candidate-lunch")).toBe(true);
+    expect(isOperatorProposalId("visitor-uuid")).toBe(false);
+
+    const byId = new Map([
+      ["seed-candidate-lunch", { id: "seed-candidate-lunch", sourceProposalId: null }],
+      ["carry-1", { id: "carry-1", sourceProposalId: "seed-candidate-lunch" }],
+      ["carry-2", { id: "carry-2", sourceProposalId: "carry-1" }],
+      ["visitor", { id: "visitor", sourceProposalId: null }],
+    ]);
+    const lookup = (id: string) => byId.get(id);
+
+    expect(isOperatorOrigin(byId.get("seed-candidate-lunch")!, lookup)).toBe(true);
+    expect(isOperatorOrigin(byId.get("carry-1")!, lookup)).toBe(true);
+    expect(isOperatorOrigin(byId.get("carry-2")!, lookup)).toBe(true);
+    expect(isOperatorOrigin({ id: "spoof", sourceProposalId: null }, lookup)).toBe(false);
+  });
+
+  it("uses operator example share wording only for operatorMade", () => {
+    expect(shareDescription("운영자", true)).toBe("운영자가 올린 예시 후보예요. 말만 해요. 일요일에 만들어요.");
+    expect(shareDescription("운영자", false)).toBe("운영자 님이 만들어달라고 했어요. 말만 해요. 일요일에 만들어요.");
+    expect(shareDescription("방문객", false)).toContain("방문객 님이 만들어달라고 했어요.");
+  });
+});
 
 describe("KST week clock", () => {
   it("opens Monday noon as the current voting week", () => {
