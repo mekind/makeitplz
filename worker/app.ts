@@ -6,6 +6,7 @@ import { HttpError, readJson, stringField, StepError, withStep, type AppEnv } fr
 import { consumeRateLimit } from "./rate";
 import {
   adminOverview,
+  approveGuestbook,
   approveProposal,
   assertWritesOpen,
   blindProposal,
@@ -20,6 +21,8 @@ import {
   markWinner,
   prepareDb,
   proposalRateRules,
+  rejectGuestbook,
+  rejectProposal,
   reportProposal,
   reportRateRules,
   restoreProposal,
@@ -250,6 +253,10 @@ app.post("/api/admin/proposals/:id/approve", async (c) => {
   return c.json({ proposal: await approveProposal(c.env, c.req.param("id")) });
 });
 
+app.post("/api/admin/proposals/:id/reject", async (c) => {
+  return c.json({ proposal: await rejectProposal(c.env, c.req.param("id")) });
+});
+
 app.post("/api/admin/proposals/:id/blind", async (c) => {
   return c.json({ proposal: await blindProposal(c.env, c.req.param("id")) });
 });
@@ -258,6 +265,14 @@ app.post("/api/admin/guestbook/:id", async (c) => {
   const body = await readJson(c);
   if (typeof body.hidden !== "boolean") throw new HttpError(400, "숨김 여부를 알려 주세요.", "invalid");
   return c.json(await setGuestbookHidden(c.env, c.req.param("id"), body.hidden));
+});
+
+app.post("/api/admin/guestbook/:id/approve", async (c) => {
+  return c.json(await approveGuestbook(c.env, c.req.param("id")));
+});
+
+app.post("/api/admin/guestbook/:id/reject", async (c) => {
+  return c.json(await rejectGuestbook(c.env, c.req.param("id")));
 });
 
 app.post("/api/admin/settings", async (c) => {

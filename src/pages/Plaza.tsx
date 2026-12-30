@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { isFeaturedLaunchCandidate, isOperatorProposalId, OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
 import { formatKst } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
-import { ApiError, api } from "@/lib/api";
+import { api } from "@/lib/api";
+import { explainApiError } from "@/lib/errors";
 import { useLab } from "@/lib/lab";
 import { useToast } from "@/lib/toast";
 import { getTurnstileToken } from "@/lib/turnstile";
 import { Countdown } from "@/components/Countdown";
+import { OperatorBadge } from "@/components/OperatorBadge";
+import { RulesBanner } from "@/components/RulesBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 
 type Filter = "all" | "voting" | "winner" | "shipped" | "impossible";
@@ -26,6 +30,20 @@ function sortProposals(list: ProposalView[], sort: Sort): ProposalView[] {
   });
 }
 
+function voteLabel(voted: boolean, voteCount: number): string {
+  if (voted) return "찜했어요 ✓";
+  if (voteCount <= 0) return "이거요!";
+  return `이거요! (${voteCount})`;
+}
+
+function scrollToCandidates(): void {
+  const node = document.getElementById("candidates");
+  node?.scrollIntoView({
+    block: "start",
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+  });
+}
+
 export function Plaza() {
   const toast = useToast();
   const { appliedTheme } = useLab();
@@ -37,24 +55,28 @@ export function Plaza() {
   const [title, setTitle] = useState("");
   const [detail, setDetail] = useState("");
   const [name, setName] = useState("");
+  const [formExtra, setFormExtra] = useState(false);
   const [formError, setFormError] = useState("");
   const [pending, setPending] = useState(false);
   const [reporting, setReporting] = useState<string | null>(null);
   const highlight = new URLSearchParams(window.location.search).get("highlight");
 
   async function load(): Promise<void> {
-    const [nextHome, me] = await Promise.all([
-      api<HomeResponse>("/api/home"),
-      api<{ votes: string[] }>("/api/me"),
-    ]);
+    const nextHome = await api<HomeResponse>("/api/home");
     setHome(nextHome);
-    setVotes(new Set(me.votes));
     setError("");
+    try {
+      const me = await api<{ votes: string[] }>("/api/me");
+      setVotes(new Set(me.votes));
+    } catch {
+      // /api/me 실패가 광장 전체를 깨지 않게 합니다.
+      setVotes(new Set());
+    }
   }
 
   useEffect(() => {
     void load().catch((reason: unknown) => {
-      setError(reason instanceof ApiError ? reason.message : "광장을 불러오지 못했어요.");
+      setError(explainApiError(reason, "광장을 불러오지 못했어요."));
     });
   }, []);
 
@@ -77,6 +99,14 @@ export function Plaza() {
   const visible = active.filter((item) => (filter === "all" ? true : item.status === filter));
   const showExcluded = filter === "all" || filter === "impossible";
 
+  const { primary, moreSeeds } = useMemo(() => {
+    const seeds = visible.filter((item) => item.id.startsWith("seed-candidate-"));
+    const visitors = visible.filter((item) => !item.id.startsWith("seed-candidate-"));
+    const featured = seeds.filter((item) => isFeaturedLaunchCandidate(item.id));
+    const rest = seeds.filter((item) => !isFeaturedLaunchCandidate(item.id));
+    return { primary: [...visitors, ...featured], moreSeeds: rest };
+  }, [visible]);
+
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (!home) return;
@@ -91,10 +121,11 @@ export function Plaza() {
       setTitle("");
       setDetail("");
       setName("");
+      setFormExtra(false);
       toast(created.pending ? "검토 후 광장에 공개돼요." : created.queued ? "다음 주 광장에 올려 둘게요." : "광장에 올라갔어요.");
       await load();
     } catch (reason) {
-      setFormError(reason instanceof ApiError ? reason.message : "올리지 못했어요.");
+      setFormError(explainApiError(reason, "올리지 못했어요."));
     } finally {
       setPending(false);
     }
@@ -141,7 +172,7 @@ export function Plaza() {
           : current,
       );
     } catch (reason) {
-      toast(reason instanceof ApiError ? reason.message : "투표하지 못했어요.");
+      toast(explainApiError(reason, "투표하지 못했어요."));
       await load();
     }
   }
@@ -168,7 +199,7 @@ export function Plaza() {
       toast(result.blinded ? "신고가 모여 제안이 가려졌어요." : "신고했어요.");
       await load();
     } catch (reason) {
-      toast(reason instanceof ApiError ? reason.message : "신고하지 못했어요.");
+      toast(explainApiError(reason, "신고하지 못했어요."));
     }
   }
 
@@ -193,11 +224,18 @@ export function Plaza() {
     );
   }
 
-  const leader = sort === "votes" ? active.find((item) => item.status === "voting") : undefined;
-  const phaseCopy = home.week.voteOpen ? "이번 주 빌드 · 투표 진행 중" : "이번 주 빌드 · 1등 확정, 일요일 배포";
+  const votingOpen = active.filter((item) => item.status === "voting");
+  const hasAnyVotes = votingOpen.some((item) => item.voteCount > 0);
+  const leader = sort === "votes" && hasAnyVotes ? votingOpen.find((item) => item.voteCount > 0) : undefined;
+  const confirmedWinner = active.find((item) => item.status === "winner");
+  const phaseCopy = home.week.voteOpen
+    ? "이번 주 빌드 · 투표 진행 중"
+    : confirmedWinner
+      ? "이번 주 빌드 · 1등 확정, 일요일 배포"
+      : "이번 주 빌드 · 유효 표가 없어 1등을 정하지 않았어요";
 
   return (
-    <div className="stack">
+    <div className="stack plaza">
       <section className="hero">
         <div>
           <Countdown shipsAt={home.week.shipsAt} />
@@ -207,7 +245,12 @@ export function Plaza() {
             <br />
             <em>일요일에 만들어요.</em>
           </h1>
-          <p className="lede">You ask. We ship. Every Sunday.</p>
+          <p className="lede">{PLAZA_LEDE}</p>
+          <div className="hero-cta">
+            <button type="button" className="btn btn-primary" onClick={scrollToCandidates}>
+              이번 주 후보 투표하기
+            </button>
+          </div>
         </div>
         <img
           className="hero-lockup"
@@ -216,7 +259,7 @@ export function Plaza() {
         />
       </section>
 
-      <form className="propose" onSubmit={(event) => void onSubmit(event)}>
+      <form className="propose plaza-form" onSubmit={(event) => void onSubmit(event)}>
         <label>
           <span className="sr-only">제안</span>
           <input
@@ -228,103 +271,151 @@ export function Plaza() {
             disabled={home.settings.writesFrozen || pending}
           />
         </label>
-        <label>
-          <span className="sr-only">설명</span>
-          <input
-            value={detail}
-            onChange={(event) => setDetail(event.target.value)}
-            maxLength={140}
-            placeholder="조금만 더 설명해도 좋아요 (선택)"
-            disabled={home.settings.writesFrozen || pending}
-          />
-        </label>
+        {formExtra ? (
+          <>
+            <label>
+              <span className="sr-only">설명</span>
+              <input
+                value={detail}
+                onChange={(event) => setDetail(event.target.value)}
+                maxLength={140}
+                placeholder="조금만 더 설명해도 좋아요 (선택)"
+                disabled={home.settings.writesFrozen || pending}
+              />
+            </label>
+            <label>
+              <span className="sr-only">닉네임</span>
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={16}
+                placeholder="닉네임 · 비우면 익명"
+                disabled={home.settings.writesFrozen || pending}
+              />
+            </label>
+          </>
+        ) : (
+          <button type="button" className="textish propose-more" onClick={() => setFormExtra(true)}>
+            설명·닉네임 더 적기
+          </button>
+        )}
         <div className="propose-row">
-          <label className="grow">
-            <span className="sr-only">닉네임</span>
-            <input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={16}
-              placeholder="닉네임 · 비우면 익명"
-              disabled={home.settings.writesFrozen || pending}
-            />
-          </label>
           <button className="btn btn-primary" type="submit" disabled={home.settings.writesFrozen || pending}>
             {pending ? "올리는 중" : "+ 이거 만들어주세요"}
           </button>
         </div>
+        {home.turnstileSiteKey ? (
+          <p className="turnstile-hint">제안·투표·신고 전에 사람 확인(Turnstile)이 잠깐 뜰 수 있어요. 막히면 새로고침 후 다시 시도해 주세요.</p>
+        ) : null}
         {home.settings.writesFrozen ? <p className="note">지금은 제안과 투표를 잠시 멈춰 두었어요.</p> : null}
         {!home.week.voteOpen && !home.settings.writesFrozen ? <p className="note">투표는 마감됐어요. 지금 남기면 다음 주 광장에 올라가요.</p> : null}
         {home.settings.requireApproval ? <p className="note">지금은 확인 후 공개돼요.</p> : null}
         {formError ? <p className="form-error" role="alert">{formError}</p> : null}
       </form>
 
-      <div className="build-bar">
-        <span className="dot" aria-hidden="true" />
-        <span>{phaseCopy}</span>
-        <span className="mono">금 23:59 마감</span>
+      <div className="plaza-rules">
+        <RulesBanner />
       </div>
 
-      <div className="toolbar">
-        <div className="chips" role="tablist" aria-label="상태">
-          {FILTERS.map((item) => (
-            <button key={item.id} type="button" className={filter === item.id ? "chip on" : "chip"} onClick={() => setFilter(item.id)}>
-              {item.label}
+      <div id="candidates" className="candidates-anchor">
+        <div className="build-bar">
+          <span className="dot" aria-hidden="true" />
+          <span>{phaseCopy}</span>
+          <span className="mono">금 23:59 마감</span>
+        </div>
+        <div className="toolbar">
+          <div className="chips" role="tablist" aria-label="상태">
+            {FILTERS.map((item) => (
+              <button key={item.id} type="button" className={filter === item.id ? "chip on" : "chip"} onClick={() => setFilter(item.id)}>
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div className="sort-toggle" role="group" aria-label="정렬">
+            <button type="button" className={sort === "votes" ? "on" : ""} onClick={() => setSort("votes")}>
+              인기순
             </button>
-          ))}
+            <button type="button" className={sort === "new" ? "on" : ""} onClick={() => setSort("new")}>
+              최신순
+            </button>
+          </div>
         </div>
-        <div className="sort-toggle" role="group" aria-label="정렬">
-          <button type="button" className={sort === "votes" ? "on" : ""} onClick={() => setSort("votes")}>
-            인기순
-          </button>
-          <button type="button" className={sort === "new" ? "on" : ""} onClick={() => setSort("new")}>
-            최신순
-          </button>
-        </div>
-      </div>
 
-      {filter !== "impossible" ? (
-        <div className="stack">
-          {visible.length === 0 ? <p className="empty">아직 이 상태의 제안이 없어요.</p> : null}
-          {visible.map((proposal, index) => (
-            <ProposalCard
-              key={proposal.id}
-              proposal={proposal}
-              rank={index + 1}
-              voted={votes.has(proposal.id)}
-              lead={leader?.id === proposal.id && (filter === "all" || filter === "voting")}
-              highlight={highlight === proposal.id}
-              voteOpen={home.week.voteOpen}
-              reporting={reporting === proposal.id}
-              onVote={() => void onVote(proposal)}
-              onShare={() => void onShare(proposal.id)}
-              onAskReport={() => setReporting(proposal.id)}
-              onReport={() => void onReport(proposal.id)}
-              onCancelReport={() => setReporting(null)}
-            />
-          ))}
-        </div>
-      ) : null}
-
-      {showExcluded ? (
-        <details className="excluded" open={filter === "impossible" || excluded.some((item) => item.id === highlight)}>
-          <summary>제외된 제안 보기 ({excluded.length})</summary>
-          {excluded.length === 0 ? <p className="muted">이번 주 제외된 제안은 없어요.</p> : null}
-          {excluded.map((proposal) => (
-            <article key={proposal.id} id={`proposal-${proposal.id}`} className={highlight === proposal.id ? "proposal highlight" : "proposal"}>
-              <div className="proposal-main">
-                <div className="proposal-top">
-                  <h3>{proposal.title}</h3>
-                  <StatusBadge proposal={proposal} />
+        {filter !== "impossible" ? (
+          <div className="stack">
+            {primary.length === 0 && moreSeeds.length === 0 ? <p className="empty">아직 이 상태의 제안이 없어요.</p> : null}
+            {primary.map((proposal, index) => (
+              <ProposalCard
+                key={proposal.id}
+                proposal={proposal}
+                rank={index + 1}
+                voted={votes.has(proposal.id)}
+                lead={leader?.id === proposal.id && (filter === "all" || filter === "voting")}
+                highlight={highlight === proposal.id}
+                voteOpen={home.week.voteOpen}
+                reporting={reporting === proposal.id}
+                onVote={() => void onVote(proposal)}
+                onShare={() => void onShare(proposal.id)}
+                onAskReport={() => setReporting(proposal.id)}
+                onReport={() => void onReport(proposal.id)}
+                onCancelReport={() => setReporting(null)}
+              />
+            ))}
+            {moreSeeds.length > 0 ? (
+              <details className="seed-more">
+                <summary>운영자 예시 더 보기 ({moreSeeds.length})</summary>
+                <div className="stack">
+                  {moreSeeds.map((proposal, index) => (
+                    <ProposalCard
+                      key={proposal.id}
+                      proposal={proposal}
+                      rank={primary.length + index + 1}
+                      voted={votes.has(proposal.id)}
+                      lead={leader?.id === proposal.id && (filter === "all" || filter === "voting")}
+                      highlight={highlight === proposal.id}
+                      voteOpen={home.week.voteOpen}
+                      reporting={reporting === proposal.id}
+                      onVote={() => void onVote(proposal)}
+                      onShare={() => void onShare(proposal.id)}
+                      onAskReport={() => setReporting(proposal.id)}
+                      onReport={() => void onReport(proposal.id)}
+                      onCancelReport={() => setReporting(null)}
+                    />
+                  ))}
                 </div>
-                {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
-                <p className="meta">제안 @{proposal.proposerName}</p>
-                {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
-              </div>
-            </article>
-          ))}
-        </details>
-      ) : null}
+              </details>
+            ) : null}
+          </div>
+        ) : null}
+
+        {showExcluded ? (
+          <details className="excluded" open={filter === "impossible" || excluded.some((item) => item.id === highlight)}>
+            <summary>제외된 제안 보기 ({excluded.length})</summary>
+            {excluded.length === 0 ? <p className="muted">이번 주 제외된 제안은 없어요.</p> : null}
+            {excluded.map((proposal) => (
+              <article key={proposal.id} id={`proposal-${proposal.id}`} className={highlight === proposal.id ? "proposal highlight" : "proposal"}>
+                <div className="proposal-main">
+                  <div className="proposal-top">
+                    <h3>{proposal.title}</h3>
+                    <StatusBadge proposal={proposal} />
+                  </div>
+                  {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
+                  <p className="meta">
+                    {isOperatorProposalId(proposal.id) ? (
+                      <>
+                        <OperatorBadge /> 런칭용 예시
+                      </>
+                    ) : (
+                      <>제안 @{proposal.proposerName}</>
+                    )}
+                  </p>
+                  {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
+                </div>
+              </article>
+            ))}
+          </details>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -357,24 +448,33 @@ function ProposalCard({
   onCancelReport: () => void;
 }) {
   const canVote = voteOpen && proposal.status === "voting";
+  const operator = isOperatorProposalId(proposal.id);
   return (
     <article id={`proposal-${proposal.id}`} className={highlight ? "proposal highlight" : "proposal"}>
       <div className="proposal-rank mono">{String(rank).padStart(2, "0")}</div>
       <div className="proposal-main">
         <div className="proposal-top">
           <h3>{proposal.title}</h3>
-          <StatusBadge proposal={proposal} lead={lead} />
+          <StatusBadge proposal={proposal} lead={lead && proposal.voteCount > 0} />
         </div>
         {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
         <p className="meta">
-          제안 @{proposal.proposerName} · <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
+          {operator ? (
+            <>
+              <OperatorBadge /> 런칭용 예시 · <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
+            </>
+          ) : (
+            <>
+              제안 @{proposal.proposerName || OPERATOR_LABEL} · <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
+            </>
+          )}
         </p>
       </div>
       <div className="proposal-actions">
         <button type="button" className={voted ? "vote on" : "vote"} aria-pressed={voted} disabled={!canVote} onClick={onVote}>
-          {voted ? "찜했어요 ✓" : `이거요! (${proposal.voteCount})`}
+          {voteLabel(voted, proposal.voteCount)}
         </button>
-        {voted ? <span className="mono tally">{proposal.voteCount}</span> : null}
+        {voted && proposal.voteCount > 0 ? <span className="mono tally">{proposal.voteCount}</span> : null}
         <button type="button" className="textish" onClick={onShare}>
           공유
         </button>

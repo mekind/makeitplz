@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { OPERATOR_LABEL } from "@shared/copy";
 import type { FeatureCategory } from "@shared/types";
 
 export interface FeatureModule {
@@ -7,8 +8,12 @@ export interface FeatureModule {
   title: string;
   blurb: string;
   category: FeatureCategory;
+  /** 표시용. 시드(Week 0)는 항상 운영자. */
   proposer: string;
+  /** 실제 투표 이력일 때만 양수. 시드는 0이며 UI에서 숨깁니다. */
   votes: number;
+  /** 운영자가 런칭용으로 넣은 기능. */
+  operatorMade: boolean;
   shippedAt: string;
   load: () => Promise<{ default: ComponentType }>;
 }
@@ -25,8 +30,9 @@ export const features: FeatureModule[] = [
     title: "포모도로 타이머",
     blurb: "25분 집중, 5분 휴식. 탭을 벗어나면 딴짓을 기록해요.",
     category: "util",
-    proposer: "집중하는사람",
-    votes: 48,
+    proposer: OPERATOR_LABEL,
+    votes: 0,
+    operatorMade: true,
     shippedAt: "2026-12-13T12:00:00.000Z",
     load: () => import("./w00-pomodoro/Pomodoro"),
   },
@@ -36,8 +42,9 @@ export const features: FeatureModule[] = [
     title: "픽셀 펫 스위치",
     blurb: "실험실 스위치를 켜면 화면 아래에서 주황 블록 펫이 돌아다녀요.",
     category: "toy",
-    proposer: "픽셀정원사",
-    votes: 36,
+    proposer: OPERATOR_LABEL,
+    votes: 0,
+    operatorMade: true,
     shippedAt: "2026-12-13T12:00:00.000Z",
     load: () => import("./w00-pixel-pet/PixelPetFeature"),
   },
@@ -47,8 +54,9 @@ export const features: FeatureModule[] = [
     title: "한 줄 방명록",
     blurb: "한 줄만 적는 방명록. 링크는 빼고, 최근 50줄만 남아요.",
     category: "community",
-    proposer: "첫손님",
-    votes: 29,
+    proposer: OPERATOR_LABEL,
+    votes: 0,
+    operatorMade: true,
     shippedAt: "2026-12-13T12:00:00.000Z",
     load: () => import("./w00-guestbook/Guestbook"),
   },

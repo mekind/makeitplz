@@ -86,9 +86,14 @@ export const guestbook = sqliteTable(
     nickname: text("nickname").notNull(),
     message: text("message").notNull(),
     hidden: integer("hidden").notNull().default(0),
+    /** pending | published | rejected — pending/rejected never appear in public reads. */
+    status: text("status").notNull().default("published"),
     createdAt: text("created_at").notNull(),
   },
-  (table) => [index("idx_guestbook_created").on(table.createdAt)],
+  (table) => [
+    index("idx_guestbook_created").on(table.createdAt),
+    index("idx_guestbook_status_created").on(table.status, table.createdAt),
+  ],
 );
 
 export const settings = sqliteTable("settings", {
