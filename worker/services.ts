@@ -5,7 +5,7 @@ import type { AppDb } from "./db/client";
 import { getDb } from "./db/client";
 import { adminAudit, guestbook, proposals, reports, settings, votes, weeks } from "./db/schema";
 import type { MakeItPlzEnv } from "./env";
-import { HttpError } from "./http";
+import { HttpError, withStep } from "./http";
 import { LAUNCH_CANDIDATES, WEEK0, WEEK0_FEATURES } from "./seed/data";
 import { normalizeTitle } from "./text";
 
@@ -40,8 +40,10 @@ export async function readSettings(db: AppDb): Promise<PublicSettings> {
   };
 }
 
-async function ensureWeekRow(db: AppDb, week: WeekView): Promise<void> {
-  await db
+type WeekTimes = Pick<WeekView, "id" | "label" | "startsAt" | "voteDeadlineAt" | "shipsAt">;
+
+function weekInsert(db: AppDb, week: WeekTimes, flags: { carryProcessed: number; finalized: number }) {
+  return db
     .insert(weeks)
     .values({
       id: week.id,
@@ -49,73 +51,73 @@ async function ensureWeekRow(db: AppDb, week: WeekView): Promise<void> {
       startsAt: week.startsAt,
       voteDeadlineAt: week.voteDeadlineAt,
       shipsAt: week.shipsAt,
-      carryProcessed: 0,
-      finalized: 0,
+      carryProcessed: flags.carryProcessed,
+      finalized: flags.finalized,
     })
     .onConflictDoNothing();
 }
 
+async function ensureWeekRow(db: AppDb, week: WeekView): Promise<void> {
+  await weekInsert(db, week, { carryProcessed: 0, finalized: 0 });
+}
+
 async function ensureWeek0(db: AppDb): Promise<void> {
-  await db
-    .insert(weeks)
-    .values({
-      id: WEEK0.id,
-      label: WEEK0.label,
-      startsAt: WEEK0.startsAt,
-      voteDeadlineAt: WEEK0.voteDeadlineAt,
-      shipsAt: WEEK0.shipsAt,
-      carryProcessed: 1,
-      finalized: 1,
-    })
-    .onConflictDoNothing();
-  for (const feature of WEEK0_FEATURES) {
-    await db
-      .insert(proposals)
-      .values({
-        id: feature.id,
-        weekId: WEEK0.id,
-        title: feature.title,
-        titleNorm: normalizeTitle(feature.title),
-        detail: feature.detail,
-        proposerName: feature.proposerName,
-        status: "shipped",
-        voteCount: feature.voteCount,
-        carryCount: 0,
-        reportCount: 0,
-        category: feature.category,
-        featureId: feature.featureId,
-        createdAt: feature.createdAt,
-        shippedAt: WEEK0.shipsAt,
-      })
-      .onConflictDoNothing();
-  }
+  await db.batch([
+    weekInsert(db, WEEK0, { carryProcessed: 1, finalized: 1 }),
+    ...WEEK0_FEATURES.map((feature) =>
+      db
+        .insert(proposals)
+        .values({
+          id: feature.id,
+          weekId: WEEK0.id,
+          title: feature.title,
+          titleNorm: normalizeTitle(feature.title),
+          detail: feature.detail,
+          proposerName: feature.proposerName,
+          status: "shipped",
+          voteCount: feature.voteCount,
+          carryCount: 0,
+          reportCount: 0,
+          category: feature.category,
+          featureId: feature.featureId,
+          createdAt: feature.createdAt,
+          shippedAt: WEEK0.shipsAt,
+        })
+        .onConflictDoNothing(),
+    ),
+  ]);
 }
 
 async function seedCandidates(db: AppDb, now: Date): Promise<void> {
   if ((await getSetting(db, "candidates_seeded")) === "1") return;
   const week = currentWeek(now);
-  await ensureWeekRow(db, week);
   const base = Date.parse("2026-12-21T00:10:00.000Z");
-  for (const [index, item] of LAUNCH_CANDIDATES.entries()) {
-    await db
-      .insert(proposals)
-      .values({
-        id: item.id,
-        weekId: week.id,
-        title: item.title,
-        titleNorm: normalizeTitle(item.title),
-        detail: item.detail,
-        proposerName: item.proposerName,
-        status: "voting",
-        voteCount: 0,
-        carryCount: 0,
-        reportCount: 0,
-        category: item.category,
-        createdAt: new Date(base + index * 60_000).toISOString(),
-      })
-      .onConflictDoNothing();
-  }
-  await setSetting(db, "candidates_seeded", "1");
+  await db.batch([
+    weekInsert(db, week, { carryProcessed: 0, finalized: 0 }),
+    ...LAUNCH_CANDIDATES.map((item, index) =>
+      db
+        .insert(proposals)
+        .values({
+          id: item.id,
+          weekId: week.id,
+          title: item.title,
+          titleNorm: normalizeTitle(item.title),
+          detail: item.detail,
+          proposerName: item.proposerName,
+          status: "voting",
+          voteCount: 0,
+          carryCount: 0,
+          reportCount: 0,
+          category: item.category,
+          createdAt: new Date(base + index * 60_000).toISOString(),
+        })
+        .onConflictDoNothing(),
+    ),
+    db
+      .insert(settings)
+      .values({ key: "candidates_seeded", value: "1" })
+      .onConflictDoUpdate({ target: settings.key, set: { value: "1" } }),
+  ]);
 }
 
 async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<void> {
@@ -125,14 +127,14 @@ async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<vo
     .sort((a, b) => b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt));
   const existingWinner = ranked.find((row) => row.status === "winner");
   const winner = existingWinner ?? ranked[0];
-  if (winner && winner.status !== "winner") {
-    await db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, winner.id));
-  }
   const nextId = shiftWeekId(week.id, 7);
-  await ensureWeekRow(db, weekFromMondayId(nextId));
+  const nextWeek = weekFromMondayId(nextId);
   const carry = ranked.filter((row) => row.id !== winner?.id && row.carryCount < 2).slice(0, 2);
-  for (const [index, row] of carry.entries()) {
-    await db
+  const createdAt = new Date().toISOString();
+  const markWeek = db.update(weeks).set({ carryProcessed: 1, finalized: 1 }).where(eq(weeks.id, week.id));
+  const nextWeekInsert = weekInsert(db, nextWeek, { carryProcessed: 0, finalized: 0 });
+  const carryInserts = carry.map((row, index) =>
+    db
       .insert(proposals)
       .values({
         id: crypto.randomUUID(),
@@ -148,11 +150,20 @@ async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<vo
         reportCount: 0,
         category: row.category,
         sourceProposalId: row.id,
-        createdAt: new Date().toISOString(),
+        createdAt,
       })
-      .onConflictDoNothing();
+      .onConflictDoNothing(),
+  );
+  if (winner && winner.status !== "winner") {
+    await db.batch([
+      db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, winner.id)),
+      nextWeekInsert,
+      ...carryInserts,
+      markWeek,
+    ]);
+    return;
   }
-  await db.update(weeks).set({ carryProcessed: 1, finalized: 1 }).where(eq(weeks.id, week.id));
+  await db.batch([nextWeekInsert, ...carryInserts, markWeek]);
 }
 
 async function carryDueWeeks(db: AppDb, now: Date): Promise<void> {
@@ -160,18 +171,25 @@ async function carryDueWeeks(db: AppDb, now: Date): Promise<void> {
   for (const week of due) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(week.id)) continue;
     if (now.getTime() <= Date.parse(week.voteDeadlineAt)) continue;
-    await carryWeek(db, week);
+    await withStep(`carry_week:${week.id}`, () => carryWeek(db, week));
   }
+}
+
+function assertDb(env: MakeItPlzEnv): D1Database {
+  if (!env.DB || typeof env.DB.prepare !== "function") {
+    throw new HttpError(503, "데이터베이스가 연결되지 않았어요.", "db_unconfigured");
+  }
+  return env.DB;
 }
 
 /** 시드, 주차 생성, 이월. 공개 읽기 경로에서는 호출하지 않습니다. */
 export async function prepareDb(env: MakeItPlzEnv, now = new Date()): Promise<AppDb> {
-  const db = getDb(env.DB);
-  await ensureSettings(db);
-  await ensureWeek0(db);
-  await ensureWeekRow(db, currentWeek(now));
-  await carryDueWeeks(db, now);
-  await seedCandidates(db, now);
+  const db = getDb(assertDb(env));
+  await withStep("ensure_settings", () => ensureSettings(db));
+  await withStep("ensure_week0", () => ensureWeek0(db));
+  await withStep("ensure_current_week", () => ensureWeekRow(db, currentWeek(now)));
+  await withStep("carry_due_weeks", () => carryDueWeeks(db, now));
+  await withStep("seed_candidates", () => seedCandidates(db, now));
   return db;
 }
 

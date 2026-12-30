@@ -2,6 +2,12 @@ name = "makeitplz"
 compatibility_date = "2026-12-01"
 pages_build_output_dir = "dist"
 
+# Pages는 Workers Logs([observability])를 지원하지 않습니다.
+# 배포 직후 에러를 보려면 실시간 테일 + 구조화 console.error 를 씁니다:
+#   pnpm exec wrangler pages deployment tail --project-name makeitplz --status error
+# 스택을 원본 소스로 맞추려면 source maps 업로드를 켭니다.
+upload_source_maps = true
+
 # 배포된 Pages 환경. 로컬에서는 .dev.vars 가 ENVIRONMENT=development 로 덮어씁니다.
 [vars]
 ENVIRONMENT = "production"

@@ -17,6 +17,41 @@ export class HttpError extends Error {
   }
 }
 
+/** Internal failure tagged with a rollover/service step name for logs and JSON. */
+export class StepError extends Error {
+  constructor(
+    readonly step: string,
+    cause: unknown,
+  ) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    super(message, cause instanceof Error ? { cause } : undefined);
+    this.name = "StepError";
+  }
+}
+
+export function logStepError(step: string, error: unknown): void {
+  const cause = error instanceof Error ? error : new Error(String(error));
+  const root = cause instanceof StepError && cause.cause instanceof Error ? cause.cause : cause;
+  console.error(
+    JSON.stringify({
+      level: "error",
+      step,
+      name: root.name,
+      message: root.message,
+    }),
+  );
+}
+
+export async function withStep<T>(step: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof HttpError || error instanceof StepError) throw error;
+    logStepError(step, error);
+    throw new StepError(step, error);
+  }
+}
+
 export async function readJson(c: AppContext): Promise<Record<string, unknown>> {
   const length = Number(c.req.header("content-length") ?? "0");
   if (Number.isFinite(length) && length > 8_000) {

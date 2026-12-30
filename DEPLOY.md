@@ -37,7 +37,13 @@ curl -X POST https://makeitplz.pages.dev/api/admin/rollover \
   --data '{}'
 ```
 
-롤오버는 현재 주차 행, 마감된 주차의 2·3위 이월, `candidates_seeded`가 `0`일 때 런칭 후보 10개를 넣습니다. 관리 화면 `/admin`을 열 때도 같은 롤오버를 호출합니다.
+롤오버는 현재 주차 행, 마감된 주차의 2·3위 이월, `candidates_seeded`가 `0`일 때 런칭 후보 10개를 넣습니다. 시드·이월 쓰기는 D1 `batch`(단일 트랜잭션)로 묶여 있고, 실패 시 JSON에 `step`이 포함됩니다. 관리 화면 `/admin`을 열 때도 같은 롤오버를 호출합니다.
+
+Pages는 Workers Logs(`[observability]`)를 지원하지 않습니다. 배포 직후 에러를 보려면 롤오버 전에 테일을 켜 두세요.
+
+```bash
+pnpm exec wrangler pages deployment tail --project-name makeitplz --status error
+```
 
 로컬:
 
