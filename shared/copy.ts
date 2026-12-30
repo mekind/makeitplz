@@ -21,9 +21,37 @@ export type ContactConfig = typeof CONTACT;
 
 export const OPERATOR_LABEL = "운영자";
 
-/** 시드·런칭 후보 id 접두사. UI 배지와 표시용. */
+/** 광장·공유 페이지에서 운영자 예시 후보에 쓰는 짧은 라벨. */
+export const OPERATOR_EXAMPLE_LABEL = "예시 후보";
+
+/** 시드·런칭 후보 id 접두사. 방문자가 닉네임에 '운영자'를 넣어도 해당되지 않습니다. */
 export function isOperatorProposalId(id: string): boolean {
   return id.startsWith("seed-");
+}
+
+/**
+ * id 또는 sourceProposalId 체인에 시드 조상이 있으면 운영자 예시.
+ * lookup은 누락 시 undefined를 돌려야 합니다 (체인 끝).
+ */
+export function isOperatorOrigin(
+  row: { id: string; sourceProposalId?: string | null },
+  lookup: (id: string) => { id: string; sourceProposalId?: string | null } | undefined = () => undefined,
+): boolean {
+  let current: { id: string; sourceProposalId?: string | null } | undefined = row;
+  const seen = new Set<string>();
+  while (current) {
+    if (isOperatorProposalId(current.id)) return true;
+    const parentId = current.sourceProposalId;
+    if (!parentId || seen.has(current.id)) return false;
+    seen.add(current.id);
+    current = lookup(parentId);
+  }
+  return false;
+}
+
+export function shareDescription(proposerName: string, operatorMade: boolean): string {
+  if (operatorMade) return "운영자가 올린 예시 후보예요. 말만 해요. 일요일에 만들어요.";
+  return `${proposerName} 님이 만들어달라고 했어요. 말만 해요. 일요일에 만들어요.`;
 }
 
 /**

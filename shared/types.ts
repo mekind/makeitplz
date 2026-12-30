@@ -54,6 +54,8 @@ export interface ProposalView {
   featureId: string | null;
   shippedAt: string | null;
   createdAt: string;
+  /** 시드 id 또는 그 이월 후손. proposerName과 무관. */
+  operatorMade: boolean;
 }
 
 export interface ProposalAdmin extends ProposalView {

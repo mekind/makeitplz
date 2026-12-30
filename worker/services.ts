@@ -1,5 +1,5 @@
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
-import { isOperatorProposalId } from "../shared/copy";
+import { isOperatorOrigin, isOperatorProposalId } from "../shared/copy";
 import {
   isImpossibleReason,
   type FeatureCategory,
@@ -231,11 +231,12 @@ export async function listPendingTies(db: AppDb, now = new Date()) {
     const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
     const decision = selectRolloverDecision(rows);
     if (decision.kind !== "tie") continue;
+    const ancestry = await loadProposalAncestry(db, decision.tied);
     pending.push({
       weekId: week.id,
       weekLabel: week.label,
       topVotes: decision.topVotes,
-      candidates: decision.tied.map(toAdmin),
+      candidates: decision.tied.map((row) => toAdmin(row, operatorMadeFromMap(row, ancestry))),
     });
   }
   return pending;
@@ -289,7 +290,7 @@ function asReason(value: string | null): ImpossibleReasonId | null {
   return isImpossibleReason(value) ? value : null;
 }
 
-export function toPublic(row: ProposalRow): ProposalView {
+export function toPublic(row: ProposalRow, operatorMade = isOperatorProposalId(row.id)): ProposalView {
   return {
     id: row.id,
     weekId: row.weekId,
@@ -306,11 +307,43 @@ export function toPublic(row: ProposalRow): ProposalView {
     featureId: row.featureId,
     shippedAt: row.shippedAt,
     createdAt: row.createdAt,
+    operatorMade,
   };
 }
 
-function toAdmin(row: ProposalRow): ProposalAdmin {
-  return { ...toPublic(row), reportCount: row.reportCount };
+function toAdmin(row: ProposalRow, operatorMade = isOperatorProposalId(row.id)): ProposalAdmin {
+  return { ...toPublic(row, operatorMade), reportCount: row.reportCount };
+}
+
+async function toAdminResolved(db: AppDb, id: string): Promise<ProposalAdmin> {
+  const row = await mustProposal(db, id);
+  const ancestry = await loadProposalAncestry(db, [row]);
+  return toAdmin(row, operatorMadeFromMap(row, ancestry));
+}
+
+/** Load sourceProposalId ancestors (carry depth ≤ 2) so operator origin survives UUID carries. */
+async function loadProposalAncestry(db: AppDb, rows: ProposalRow[]): Promise<Map<string, ProposalRow>> {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const nextMissing = (candidates: (string | null | undefined)[]) =>
+    [...new Set(candidates.filter((id): id is string => typeof id === "string" && id.length > 0 && !byId.has(id)))];
+  let missing = nextMissing(rows.map((row) => row.sourceProposalId));
+  for (let depth = 0; depth < 3 && missing.length > 0; depth += 1) {
+    const parents = await db.select().from(proposals).where(inArray(proposals.id, missing));
+    for (const parent of parents) byId.set(parent.id, parent);
+    missing = nextMissing(parents.map((row) => row.sourceProposalId));
+  }
+  return byId;
+}
+
+export function operatorMadeFromMap(row: ProposalRow, byId: Map<string, ProposalRow>): boolean {
+  return isOperatorOrigin(row, (id) => byId.get(id));
+}
+
+/** Walk sourceProposalId for a single row (share page, one-off). */
+export async function resolveOperatorMade(db: AppDb, row: ProposalRow): Promise<boolean> {
+  if (isOperatorProposalId(row.id)) return true;
+  const byId = await loadProposalAncestry(db, [row]);
+  return operatorMadeFromMap(row, byId);
 }
 
 async function mustProposal(db: AppDb, id: string): Promise<ProposalRow> {
@@ -365,11 +398,12 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
     !week.voteOpen &&
     weekRow?.carryProcessed === 0 &&
     selectRolloverDecision(active).kind === "tie";
+  const ancestry = await loadProposalAncestry(db, [...active, ...excluded]);
   return {
     week,
     submission: { weekId: submission.id, label: submission.label, queued: submission.id !== week.id },
-    proposals: active.map(toPublic),
-    excluded: excluded.map(toPublic),
+    proposals: active.map((row) => toPublic(row, operatorMadeFromMap(row, ancestry))),
+    excluded: excluded.map((row) => toPublic(row, operatorMadeFromMap(row, ancestry))),
     settings: prefs,
     pendingTie,
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
@@ -492,6 +526,10 @@ export async function listHall(env: MakeItPlzEnv): Promise<HallEntry[]> {
     .where(eq(proposals.status, "shipped"))
     .orderBy(desc(proposals.shippedAt))
     .limit(HALL_LIMIT);
+  const ancestry = await loadProposalAncestry(
+    db,
+    shipped.map(({ proposal }) => proposal),
+  );
   return shipped.map(({ proposal, weekLabel }) => ({
     proposalId: proposal.id,
     weekId: proposal.weekId,
@@ -503,7 +541,7 @@ export async function listHall(env: MakeItPlzEnv): Promise<HallEntry[]> {
     shippedAt: proposal.shippedAt ?? proposal.createdAt,
     featureId: proposal.featureId,
     category: asCategory(proposal.category),
-    operatorMade: isOperatorProposalId(proposal.id),
+    operatorMade: operatorMadeFromMap(proposal, ancestry),
   }));
 }
 
@@ -562,11 +600,12 @@ export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean, now =
   const proposalRows = await db.select().from(proposals).orderBy(desc(proposals.createdAt)).limit(300);
   const notes = await db.select().from(guestbook).orderBy(desc(guestbook.createdAt)).limit(100);
   const auditRows = await db.select().from(adminAudit).orderBy(desc(adminAudit.createdAt)).limit(30);
+  const ancestry = await loadProposalAncestry(db, proposalRows);
   return {
     devBypass,
     settings: await readSettings(db),
     pendingTies: await listPendingTies(db, now),
-    proposals: proposalRows.map(toAdmin),
+    proposals: proposalRows.map((row) => toAdmin(row, operatorMadeFromMap(row, ancestry))),
     guestbook: notes.map((row) => ({
       id: row.id,
       nickname: row.nickname,
@@ -594,7 +633,7 @@ export async function markImpossible(env: MakeItPlzEnv, id: string, reason: Impo
     .set({ status: "impossible", impossibleReason: reason, impossibleComment: comment })
     .where(eq(proposals.id, id));
   await audit(db, "impossible", id, `${reason}: ${comment}`);
-  return toAdmin(await mustProposal(db, id));
+  return toAdminResolved(db, id);
 }
 
 export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()) {
@@ -623,7 +662,7 @@ export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()
     await withStep(`carry_week:${week.id}`, () => carryWeek(db, week));
   }
 
-  return toAdmin(await mustProposal(db, id));
+  return toAdminResolved(db, id);
 }
 
 export async function markShipped(env: MakeItPlzEnv, id: string, featureId: string | null) {
@@ -641,7 +680,7 @@ export async function markShipped(env: MakeItPlzEnv, id: string, featureId: stri
     })
     .where(eq(proposals.id, id));
   await audit(db, "ship", id, featureId ?? proposal.title);
-  return toAdmin(await mustProposal(db, id));
+  return toAdminResolved(db, id);
 }
 
 export async function restoreProposal(env: MakeItPlzEnv, id: string) {
@@ -652,7 +691,7 @@ export async function restoreProposal(env: MakeItPlzEnv, id: string) {
     .set({ status: "voting", impossibleReason: null, impossibleComment: null, shippedAt: null })
     .where(eq(proposals.id, id));
   await audit(db, "restore", id, "voting");
-  return toAdmin(await mustProposal(db, id));
+  return toAdminResolved(db, id);
 }
 
 /**
@@ -697,7 +736,7 @@ export async function approveProposal(env: MakeItPlzEnv, id: string, now = new D
   }
 
   await audit(db, "approve", id, relocated ? `${proposal.title} → ${targetWeekId}` : proposal.title);
-  const updated = toAdmin(await mustProposal(db, id));
+  const updated = await toAdminResolved(db, id);
   return { proposal: updated, placedInWeekId: updated.weekId, relocated };
 }
 
@@ -707,7 +746,7 @@ export async function rejectProposal(env: MakeItPlzEnv, id: string) {
   if (proposal.status !== "pending") throw new HttpError(409, "승인 대기 중인 제안이 아니에요.", "not_pending");
   await db.update(proposals).set({ status: "blinded" }).where(eq(proposals.id, id));
   await audit(db, "reject", id, proposal.title);
-  return toAdmin(await mustProposal(db, id));
+  return toAdminResolved(db, id);
 }
 
 export async function blindProposal(env: MakeItPlzEnv, id: string) {
@@ -716,7 +755,7 @@ export async function blindProposal(env: MakeItPlzEnv, id: string) {
   if (proposal.status === "shipped") throw new HttpError(409, "배포된 기록은 가리지 않아요.", "shipped");
   await db.update(proposals).set({ status: "blinded" }).where(eq(proposals.id, id));
   await audit(db, "blind", id, proposal.title);
-  return toAdmin(await mustProposal(db, id));
+  return toAdminResolved(db, id);
 }
 
 async function mustGuestbook(db: AppDb, id: string) {

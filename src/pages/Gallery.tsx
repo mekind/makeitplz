@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { OPERATOR_LABEL } from "@shared/copy";
+import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
 import { formatKst } from "@shared/week";
 import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
@@ -64,7 +64,7 @@ export function Gallery() {
               <span className="meta">
                 {feature.operatorMade ? (
                   <>
-                    <OperatorBadge /> 런칭용 시드
+                    <OperatorBadge /> {OPERATOR_EXAMPLE_LABEL}
                   </>
                 ) : (
                   <>

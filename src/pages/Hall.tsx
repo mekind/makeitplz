@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { OPERATOR_LABEL } from "@shared/copy";
+import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import type { HallEntry } from "@shared/types";
 import { formatKst } from "@shared/week";
 import { api } from "@/lib/api";
@@ -55,7 +55,7 @@ export function Hall() {
                 <p className="meta">
                   {entry.operatorMade ? (
                     <>
-                      <OperatorBadge /> 런칭용 시드
+                      <OperatorBadge /> {OPERATOR_EXAMPLE_LABEL}
                     </>
                   ) : (
                     <>
