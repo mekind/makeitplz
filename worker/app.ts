@@ -1,9 +1,11 @@
 import { Hono } from "hono";
+import { parseReferralChannel } from "../shared/referral";
 import { isImpossibleReason } from "../shared/types";
 import { adminAccess } from "./access";
 import { clientIp, ensureVoter, ipHash } from "./identity";
 import { HttpError, readJson, stringField, StepError, withStep, type AppEnv } from "./http";
 import { consumeRateLimit } from "./rate";
+import { listReferralStats, recordReferralVisit } from "./referral";
 import {
   adminOverview,
   approveGuestbook,
@@ -73,7 +75,8 @@ app.use("*", async (c, next) => {
     await next();
     return;
   }
-  if (!c.req.path.startsWith("/api/") || c.req.path.startsWith("/api/admin")) {
+  // /api/ref handles writes_frozen itself (always 204, never blocks the page).
+  if (!c.req.path.startsWith("/api/") || c.req.path.startsWith("/api/admin") || c.req.path === "/api/ref") {
     await next();
     return;
   }
@@ -129,6 +132,20 @@ app.get("/api/me", async (c) => {
 app.get("/api/hall", async (c) => cachedRead(c, async () => ({ entries: await listHall(c.env) })));
 
 app.get("/api/guestbook", async (c) => cachedRead(c, async () => ({ entries: await listGuestbook(c.env, false) })));
+
+/** Fire-and-forget referral ping. Always 204; never slows or breaks the page. */
+app.post("/api/ref", async (c) => {
+  try {
+    const body = await readJson(c).catch(() => ({} as Record<string, unknown>));
+    const channel = parseReferralChannel(typeof body.ref === "string" ? body.ref : c.req.query("ref"));
+    if (channel) {
+      await recordReferralVisit(c.env, channel);
+    }
+  } catch {
+    // ignore — counting must not surface errors
+  }
+  return c.body(null, 204);
+});
 
 // TODO: SVG OG is unused by share crawlers (X/KakaoTalk need PNG). Share pages use /og/og-light.png.
 app.get("/api/og/:id", async (c) => {
@@ -210,6 +227,12 @@ app.post("/api/guestbook", async (c) => {
 app.get("/api/admin/overview", async (c) => {
   const access = await adminAccess(c);
   return c.json(await adminOverview(c.env, access.devBypass));
+});
+
+/** Separate from overview so scheduled jobs keep the existing overview shape. */
+app.get("/api/admin/referrals", async (c) => {
+  c.header("Cache-Control", "no-store");
+  return c.json(await listReferralStats(c.env));
 });
 
 /** Admin load() calls this on every /admin open. Tie weeks stay unprocessed (no auto-winner). */

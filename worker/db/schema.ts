@@ -119,3 +119,14 @@ export const adminAudit = sqliteTable("admin_audit", {
   detail: text("detail"),
   createdAt: text("created_at").notNull(),
 });
+
+/** Aggregate only: known ?ref= channel × KST calendar day. No per-person fields. */
+export const referralVisits = sqliteTable(
+  "referral_visits",
+  {
+    channel: text("channel").notNull(),
+    dayKst: text("day_kst").notNull(),
+    visitCount: integer("visit_count").notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.channel, table.dayKst] })],
+);

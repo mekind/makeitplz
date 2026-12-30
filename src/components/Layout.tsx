@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY } from "@shared/copy";
+import { trackReferralVisit } from "@/lib/referral";
 import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
 import { LabSwitch } from "./LabSwitch";
@@ -24,6 +25,10 @@ export function Layout() {
   useEffect(() => {
     document.title = `MakeItPlz — ${section}`;
   }, [section]);
+
+  useEffect(() => {
+    trackReferralVisit();
+  }, []);
 
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => {

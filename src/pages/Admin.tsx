@@ -10,6 +10,7 @@ import {
   type PublicSettings,
 } from "@shared/types";
 import { formatKst } from "@shared/week";
+import { ReferralStats } from "@/components/ReferralStats";
 import { ApiError, api, writeAdminToken } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 
@@ -211,6 +212,8 @@ export function Admin() {
           </span>
         </button>
       </section>
+
+      <ReferralStats />
 
       <section className="stack pending-queue">
         <h2>

@@ -26,11 +26,13 @@ pnpm db:migrate:remote
 pnpm db:seed:remote
 ```
 
-`migrations/0001_init.sql`이 테이블을 만들고, `migrations/0002_indexes.sql`이 투표·명예의 전당 인덱스, 제목 중복 방지, 이월 중복 방지, 신고 `ip_hash`를 추가합니다. 이미 같은 주차에 같은 제목이 있으면 가장 먼저 올라온 행만 원래 `title_norm`을 유지하고, 이후 행은 `title_norm` 뒤에 id를 붙여 유니크 인덱스를 만듭니다. `migrations/0003_moderation_guestbook.sql`이 방명록 `status`(pending/published/rejected)와 시드 제안의 가상 닉네임·득표 정정을 넣습니다. **이 마이그레이션은 코드 배포 전에 프로덕션 D1에 적용해야 합니다.** `seed/week0.sql`이 Week 0(포모도로, 픽셀 펫, 한 줄 방명록)과 설정 플래그를 넣습니다.
+`migrations/0001_init.sql`이 테이블을 만들고, `migrations/0002_indexes.sql`이 투표·명예의 전당 인덱스, 제목 중복 방지, 이월 중복 방지, 신고 `ip_hash`를 추가합니다. 이미 같은 주차에 같은 제목이 있으면 가장 먼저 올라온 행만 원래 `title_norm`을 유지하고, 이후 행은 `title_norm` 뒤에 id를 붙여 유니크 인덱스를 만듭니다. `migrations/0003_moderation_guestbook.sql`이 방명록 `status`(pending/published/rejected)와 시드 제안의 가상 닉네임·득표 정정을 넣습니다. `migrations/0004_referral_visits.sql`이 런칭 `?ref=` 채널·KST 일자별 방문 합계 테이블을 추가합니다(기존 테이블은 변경하지 않음). **마이그레이션은 코드 배포 전에 프로덕션 D1에 적용해야 합니다.** `seed/week0.sql`이 Week 0(포모도로, 픽셀 펫, 한 줄 방명록)과 설정 플래그를 넣습니다.
 
 승인 후 공개는 `/admin`의「승인 후 공개」스위치(설정 키 `require_approval`, 기본 `0`/꺼짐)로 켭니다. 켜면 새 제안과 방명록이 `pending`으로 들어가 공개 API·캐시에 나오지 않으며, 관리자가 승인·거부합니다.
 
 공개 읽기 API는 시드나 주차 이월을 실행하지 않습니다. 배포 직후, 그리고 매주 투표 마감 뒤에 관리자 롤오버를 한 번 호출합니다.
+
+런칭 `?ref=` 집계(`0004_referral_visits`) 적용 순서: **원격 D1 마이그레이션 → 코드 배포**. 쓰기는 테이블이 없어도 페이지를 깨지 않습니다(조용히 건너뜀). 관리 화면 집계 읽기 실패 시에는 오류를 표시합니다.
 
 ```bash
 curl -X POST https://makeitplz.pages.dev/api/admin/rollover \
