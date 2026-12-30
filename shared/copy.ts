@@ -13,8 +13,20 @@ export const CONTACT = {
   label: "GitHub Issues",
 } as const;
 
+/** 광장 히어로 첫 줄. */
+export const PLAZA_HEADLINE_LINE1 = "아이디어를 모아 사이트를 완성해요";
+
+/** 광장 히어로 강조 둘째 줄 · 짧은 슬로건. */
+export const PLAZA_HEADLINE_LINE2 = "일은 내 봇들이 해줍니다";
+
 export const PLAZA_LEDE =
-  "원하는 기능을 제안하고 투표해 주세요. 1등 기능을 일요일 밤 9시에 만들어 이 사이트에 추가합니다.";
+  "원하는 기능을 제안하고 투표해 주세요. 1등 기능을 AI 봇 팀이 만들어 일요일 밤 9시에 이 사이트에 추가해요.";
+
+/** 문서 title / OG·Twitter title. */
+export const SITE_DOCUMENT_TITLE = `MakeItPlz 만들어주세요 — ${PLAZA_HEADLINE_LINE2}`;
+
+/** meta description · OG·Twitter description. */
+export const SITE_META_DESCRIPTION = PLAZA_LEDE;
 
 /** CONTACT_EMAIL 로 바꾸고 싶을 때 예: kind: "email", href: "mailto:you@example.com", label: "you@example.com" */
 export type ContactConfig = typeof CONTACT;
@@ -50,8 +62,8 @@ export function isOperatorOrigin(
 }
 
 export function shareDescription(proposerName: string, operatorMade: boolean): string {
-  if (operatorMade) return "운영자가 올린 예시 후보예요. 말만 해요. 일요일에 만들어요.";
-  return `${proposerName} 님이 만들어달라고 했어요. 말만 해요. 일요일에 만들어요.`;
+  if (operatorMade) return `운영자가 올린 예시 후보예요. ${PLAZA_HEADLINE_LINE2}`;
+  return `${proposerName} 님이 만들어달라고 했어요. ${PLAZA_HEADLINE_LINE2}`;
 }
 
 /**

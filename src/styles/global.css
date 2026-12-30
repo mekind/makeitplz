@@ -211,15 +211,32 @@ svg { display: block; }
 }
 .hero-title {
   margin: 0;
+  display: grid;
+  gap: 2px;
   font-size: var(--mip-text-hero-m);
-  line-height: 1.18;
+  line-height: 1.22;
   letter-spacing: -0.035em;
   font-weight: 800;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
-.hero-title em { font-style: normal; color: var(--mip-accent-ink); }
+.hero-title-line { display: block; }
+.hero-title em {
+  font-style: normal;
+  color: var(--mip-accent-ink);
+}
 .m-only { display: none; }
 @media (max-width: 899px) {
   .m-only { display: inline; }
+  .plaza-hero { gap: 8px; }
+  .hero-title { font-size: 26px; line-height: 1.2; }
+  .plaza-hero .ui-lede {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+}
+@media (max-width: 360px) {
+  .hero-title { font-size: 24px; }
 }
 
 /* ---------- plaza layout ---------- */

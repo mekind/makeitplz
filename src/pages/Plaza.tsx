@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
-import { OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
+import { OPERATOR_LABEL, PLAZA_HEADLINE_LINE1, PLAZA_HEADLINE_LINE2, PLAZA_LEDE } from "@shared/copy";
 import { formatKstShort } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
@@ -349,8 +349,8 @@ export function Plaza() {
       <section className="plaza-hero">
         <StatusLine week={home.week} buildPhase={home.buildPhase} />
         <h1 className="hero-title">
-          말만 해요.
-          <br className="m-only" /> <em>일요일에 만들어요.</em>
+          <span className="hero-title-line">{PLAZA_HEADLINE_LINE1}</span>
+          <em className="hero-title-line">{PLAZA_HEADLINE_LINE2}</em>
         </h1>
         <p className="ui-lede">{PLAZA_LEDE}</p>
       </section>
