@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { OPERATOR_LABEL } from "@shared/copy";
 import type { HallEntry } from "@shared/types";
 import { formatKst } from "@shared/week";
 import { ApiError, api } from "@/lib/api";
+import { OperatorBadge } from "@/components/OperatorBadge";
 
 const SOURCE_URL = import.meta.env.VITE_SOURCE_URL;
 
@@ -22,7 +24,7 @@ export function Hall() {
         <header className="page-head">
           <p className="kicker">HALL OF FAME</p>
           <h1>명예의 전당</h1>
-          <p className="lede">매주 일요일에 실제로 올라간 기능과, 그걸 먼저 말한 사람.</p>
+          <p className="lede">매주 일요일에 실제로 올라간 기능이에요. Week 0은 운영자가 넣은 런칭용 시드입니다.</p>
         </header>
         {error ? <p className="form-error">{error}</p> : null}
         {!entries && !error ? <div className="skeleton card-skeleton" /> : null}
@@ -37,7 +39,21 @@ export function Hall() {
                 <h2>{entry.title}</h2>
                 <p>{entry.detail}</p>
                 <p className="meta">
-                  제안 @{entry.proposerName} · <span className="mono">{entry.voteCount}</span>표
+                  {entry.operatorMade ? (
+                    <>
+                      <OperatorBadge /> 런칭용 시드
+                    </>
+                  ) : (
+                    <>
+                      제안 @{entry.proposerName || OPERATOR_LABEL}
+                      {entry.voteCount > 0 ? (
+                        <>
+                          {" "}
+                          · <span className="mono">{entry.voteCount}</span>표
+                        </>
+                      ) : null}
+                    </>
+                  )}
                 </p>
                 {entry.featureId ? <Link to={`/gallery/${entry.featureId}`}>박물관에서 열기</Link> : null}
               </article>

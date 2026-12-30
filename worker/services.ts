@@ -1,5 +1,17 @@
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
-import { isImpossibleReason, type FeatureCategory, type HallEntry, type ImpossibleReasonId, type ProposalAdmin, type ProposalStatus, type ProposalView, type PublicSettings, type WeekView } from "../shared/types";
+import { isOperatorProposalId } from "../shared/copy";
+import {
+  isImpossibleReason,
+  type FeatureCategory,
+  type GuestbookStatus,
+  type HallEntry,
+  type ImpossibleReasonId,
+  type ProposalAdmin,
+  type ProposalStatus,
+  type ProposalView,
+  type PublicSettings,
+  type WeekView,
+} from "../shared/types";
 import { currentWeek, kstDayStartIso, submissionWeek, weekFromMondayId, shiftWeekId } from "../shared/week";
 import type { AppDb } from "./db/client";
 import { getDb } from "./db/client";
@@ -118,19 +130,33 @@ async function seedCandidates(db: AppDb, now: Date): Promise<void> {
   await setSetting(db, "candidates_seeded", "1");
 }
 
-async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<void> {
-  const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
+/**
+ * Pick a week winner for rollover.
+ * If every eligible candidate has 0 votes and nobody was already marked winner, skip (no winner, no carry).
+ * Compatible with PR #2 batch wiring: same inputs/outputs, only the selection rule changes.
+ */
+export function selectRolloverWinner<T extends { id: string; status: string; voteCount: number; createdAt: string; carryCount: number }>(
+  rows: T[],
+): { ranked: T[]; winner: T | undefined } {
   const ranked = rows
     .filter((row) => row.status === "voting" || row.status === "winner")
     .sort((a, b) => b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt));
   const existingWinner = ranked.find((row) => row.status === "winner");
-  const winner = existingWinner ?? ranked[0];
+  const hasVotes = ranked.some((row) => row.voteCount > 0);
+  const winner = existingWinner ?? (hasVotes ? ranked[0] : undefined);
+  return { ranked, winner };
+}
+
+async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<void> {
+  const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
+  const { ranked, winner } = selectRolloverWinner(rows);
   if (winner && winner.status !== "winner") {
     await db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, winner.id));
   }
   const nextId = shiftWeekId(week.id, 7);
   await ensureWeekRow(db, weekFromMondayId(nextId));
-  const carry = ranked.filter((row) => row.id !== winner?.id && row.carryCount < 2).slice(0, 2);
+  // No winner (all-zero week) → nothing carries forward.
+  const carry = winner ? ranked.filter((row) => row.id !== winner.id && row.carryCount < 2).slice(0, 2) : [];
   for (const [index, row] of carry.entries()) {
     await db
       .insert(proposals)
@@ -403,34 +429,58 @@ export async function listHall(env: MakeItPlzEnv): Promise<HallEntry[]> {
     shippedAt: proposal.shippedAt ?? proposal.createdAt,
     featureId: proposal.featureId,
     category: asCategory(proposal.category),
+    operatorMade: isOperatorProposalId(proposal.id),
   }));
+}
+
+function asGuestbookStatus(value: string | null | undefined): GuestbookStatus {
+  if (value === "pending" || value === "published" || value === "rejected") return value;
+  return "published";
 }
 
 export async function listGuestbook(env: MakeItPlzEnv, includeHidden: boolean) {
   const db = getDb(env.DB);
-  const rows = includeHidden
-    ? await db.select().from(guestbook).orderBy(desc(guestbook.createdAt)).limit(100)
-    : await db.select().from(guestbook).where(eq(guestbook.hidden, 0)).orderBy(desc(guestbook.createdAt)).limit(50);
+  if (includeHidden) {
+    const rows = await db.select().from(guestbook).orderBy(desc(guestbook.createdAt)).limit(100);
+    return rows.map((row) => ({
+      id: row.id,
+      nickname: row.nickname,
+      message: row.message,
+      createdAt: row.createdAt,
+      hidden: row.hidden === 1,
+      status: asGuestbookStatus(row.status),
+    }));
+  }
+  // Public: never expose pending or rejected; also respect hide switch.
+  const rows = await db
+    .select()
+    .from(guestbook)
+    .where(and(eq(guestbook.status, "published"), eq(guestbook.hidden, 0)))
+    .orderBy(desc(guestbook.createdAt))
+    .limit(50);
   return rows.map((row) => ({
     id: row.id,
     nickname: row.nickname,
     message: row.message,
     createdAt: row.createdAt,
-    ...(includeHidden ? { hidden: row.hidden === 1 } : {}),
   }));
 }
 
 export async function createGuestbook(env: MakeItPlzEnv, nickname: string, message: string, now = new Date()) {
   const db = getDb(env.DB);
+  const prefs = await readSettings(db);
+  const status: GuestbookStatus = prefs.requireApproval ? "pending" : "published";
   const id = crypto.randomUUID();
+  const createdAt = now.toISOString();
   await db.insert(guestbook).values({
     id,
     nickname,
     message,
     hidden: 0,
-    createdAt: now.toISOString(),
+    status,
+    createdAt,
   });
-  return { id, nickname, message, createdAt: now.toISOString() };
+  return { id, nickname, message, createdAt, pending: status === "pending", status };
 }
 
 export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean) {
@@ -447,6 +497,7 @@ export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean) {
       nickname: row.nickname,
       message: row.message,
       hidden: row.hidden === 1,
+      status: asGuestbookStatus(row.status),
       createdAt: row.createdAt,
     })),
     audit: auditRows.map((row) => ({
@@ -521,6 +572,15 @@ export async function approveProposal(env: MakeItPlzEnv, id: string) {
   return toAdmin(await mustProposal(db, id));
 }
 
+export async function rejectProposal(env: MakeItPlzEnv, id: string) {
+  const db = getDb(env.DB);
+  const proposal = await mustProposal(db, id);
+  if (proposal.status !== "pending") throw new HttpError(409, "승인 대기 중인 제안이 아니에요.", "not_pending");
+  await db.update(proposals).set({ status: "blinded" }).where(eq(proposals.id, id));
+  await audit(db, "reject", id, proposal.title);
+  return toAdmin(await mustProposal(db, id));
+}
+
 export async function blindProposal(env: MakeItPlzEnv, id: string) {
   const db = getDb(env.DB);
   const proposal = await mustProposal(db, id);
@@ -530,13 +590,40 @@ export async function blindProposal(env: MakeItPlzEnv, id: string) {
   return toAdmin(await mustProposal(db, id));
 }
 
-export async function setGuestbookHidden(env: MakeItPlzEnv, id: string, hidden: boolean) {
-  const db = getDb(env.DB);
+async function mustGuestbook(db: AppDb, id: string) {
   const rows = await db.select().from(guestbook).where(eq(guestbook.id, id)).limit(1);
   if (!rows[0]) throw new HttpError(404, "방명록을 찾지 못했어요.", "not_found");
+  return rows[0];
+}
+
+export async function setGuestbookHidden(env: MakeItPlzEnv, id: string, hidden: boolean) {
+  const db = getDb(env.DB);
+  const row = await mustGuestbook(db, id);
   await db.update(guestbook).set({ hidden: hidden ? 1 : 0 }).where(eq(guestbook.id, id));
-  await audit(db, hidden ? "guestbook_hide" : "guestbook_show", id, rows[0].message);
-  return { id, hidden };
+  await audit(db, hidden ? "guestbook_hide" : "guestbook_show", id, row.message);
+  return { id, hidden, status: asGuestbookStatus(row.status) };
+}
+
+export async function approveGuestbook(env: MakeItPlzEnv, id: string) {
+  const db = getDb(env.DB);
+  const row = await mustGuestbook(db, id);
+  if (asGuestbookStatus(row.status) !== "pending") {
+    throw new HttpError(409, "승인 대기 중인 방명록이 아니에요.", "not_pending");
+  }
+  await db.update(guestbook).set({ status: "published", hidden: 0 }).where(eq(guestbook.id, id));
+  await audit(db, "guestbook_approve", id, row.message);
+  return { id, status: "published" as const, hidden: false };
+}
+
+export async function rejectGuestbook(env: MakeItPlzEnv, id: string) {
+  const db = getDb(env.DB);
+  const row = await mustGuestbook(db, id);
+  if (asGuestbookStatus(row.status) !== "pending") {
+    throw new HttpError(409, "승인 대기 중인 방명록이 아니에요.", "not_pending");
+  }
+  await db.update(guestbook).set({ status: "rejected", hidden: 1 }).where(eq(guestbook.id, id));
+  await audit(db, "guestbook_reject", id, row.message);
+  return { id, status: "rejected" as const, hidden: true };
 }
 
 export async function updateSettings(env: MakeItPlzEnv, input: { writesFrozen?: boolean; requireApproval?: boolean }) {

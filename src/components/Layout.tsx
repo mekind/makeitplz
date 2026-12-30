@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { CONTACT, FOOTER_PRIVACY } from "@shared/copy";
 import { useLab } from "@/lib/lab";
 import { LabSwitch } from "./LabSwitch";
 import { Logo } from "./Logo";
@@ -63,6 +64,13 @@ export function Layout() {
             makeit<span>plz</span>
           </p>
           <p>말만 해요. 일요일에 만들어요.</p>
+          <p className="footer-privacy">
+            {FOOTER_PRIVACY.storage} {FOOTER_PRIVACY.deletion}{" "}
+            <a href={CONTACT.href} rel="noreferrer">
+              {CONTACT.label}
+            </a>
+            로 남겨 주세요.
+          </p>
         </div>
         <p className="source-pill">소스 공개(읽기 전용)</p>
         <p className="muted">

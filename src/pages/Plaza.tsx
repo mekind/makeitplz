@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { isFeaturedLaunchCandidate, isOperatorProposalId, OPERATOR_LABEL } from "@shared/copy";
 import { formatKst } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { ApiError, api } from "@/lib/api";
@@ -6,6 +7,8 @@ import { useLab } from "@/lib/lab";
 import { useToast } from "@/lib/toast";
 import { getTurnstileToken } from "@/lib/turnstile";
 import { Countdown } from "@/components/Countdown";
+import { OperatorBadge } from "@/components/OperatorBadge";
+import { RulesBanner } from "@/components/RulesBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 
 type Filter = "all" | "voting" | "winner" | "shipped" | "impossible";
@@ -24,6 +27,12 @@ function sortProposals(list: ProposalView[], sort: Sort): ProposalView[] {
     if (sort === "new") return b.createdAt.localeCompare(a.createdAt);
     return b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt);
   });
+}
+
+function voteLabel(voted: boolean, voteCount: number): string {
+  if (voted) return "찜했어요 ✓";
+  if (voteCount <= 0) return "이거요!";
+  return `이거요! (${voteCount})`;
 }
 
 export function Plaza() {
@@ -76,6 +85,14 @@ export function Plaza() {
   const excluded = home?.excluded ?? [];
   const visible = active.filter((item) => (filter === "all" ? true : item.status === filter));
   const showExcluded = filter === "all" || filter === "impossible";
+
+  const { primary, moreSeeds } = useMemo(() => {
+    const seeds = visible.filter((item) => item.id.startsWith("seed-candidate-"));
+    const visitors = visible.filter((item) => !item.id.startsWith("seed-candidate-"));
+    const featured = seeds.filter((item) => isFeaturedLaunchCandidate(item.id));
+    const rest = seeds.filter((item) => !isFeaturedLaunchCandidate(item.id));
+    return { primary: [...visitors, ...featured], moreSeeds: rest };
+  }, [visible]);
 
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -193,8 +210,18 @@ export function Plaza() {
     );
   }
 
-  const leader = sort === "votes" ? active.find((item) => item.status === "voting") : undefined;
-  const phaseCopy = home.week.voteOpen ? "이번 주 빌드 · 투표 진행 중" : "이번 주 빌드 · 1등 확정, 일요일 배포";
+  const votingOpen = active.filter((item) => item.status === "voting");
+  const hasAnyVotes = votingOpen.some((item) => item.voteCount > 0);
+  const leader =
+    sort === "votes" && hasAnyVotes
+      ? votingOpen.find((item) => item.voteCount > 0)
+      : undefined;
+  const confirmedWinner = active.find((item) => item.status === "winner");
+  const phaseCopy = home.week.voteOpen
+    ? "이번 주 빌드 · 투표 진행 중"
+    : confirmedWinner
+      ? "이번 주 빌드 · 1등 확정, 일요일 배포"
+      : "이번 주 빌드 · 유효 표가 없어 1등을 정하지 않았어요";
 
   return (
     <div className="stack">
@@ -259,6 +286,8 @@ export function Plaza() {
         {formError ? <p className="form-error" role="alert">{formError}</p> : null}
       </form>
 
+      <RulesBanner />
+
       <div className="build-bar">
         <span className="dot" aria-hidden="true" />
         <span>{phaseCopy}</span>
@@ -285,8 +314,8 @@ export function Plaza() {
 
       {filter !== "impossible" ? (
         <div className="stack">
-          {visible.length === 0 ? <p className="empty">아직 이 상태의 제안이 없어요.</p> : null}
-          {visible.map((proposal, index) => (
+          {primary.length === 0 && moreSeeds.length === 0 ? <p className="empty">아직 이 상태의 제안이 없어요.</p> : null}
+          {primary.map((proposal, index) => (
             <ProposalCard
               key={proposal.id}
               proposal={proposal}
@@ -303,6 +332,30 @@ export function Plaza() {
               onCancelReport={() => setReporting(null)}
             />
           ))}
+          {moreSeeds.length > 0 ? (
+            <details className="seed-more">
+              <summary>운영자 예시 더 보기 ({moreSeeds.length})</summary>
+              <div className="stack">
+                {moreSeeds.map((proposal, index) => (
+                  <ProposalCard
+                    key={proposal.id}
+                    proposal={proposal}
+                    rank={primary.length + index + 1}
+                    voted={votes.has(proposal.id)}
+                    lead={leader?.id === proposal.id && (filter === "all" || filter === "voting")}
+                    highlight={highlight === proposal.id}
+                    voteOpen={home.week.voteOpen}
+                    reporting={reporting === proposal.id}
+                    onVote={() => void onVote(proposal)}
+                    onShare={() => void onShare(proposal.id)}
+                    onAskReport={() => setReporting(proposal.id)}
+                    onReport={() => void onReport(proposal.id)}
+                    onCancelReport={() => setReporting(null)}
+                  />
+                ))}
+              </div>
+            </details>
+          ) : null}
         </div>
       ) : null}
 
@@ -318,7 +371,15 @@ export function Plaza() {
                   <StatusBadge proposal={proposal} />
                 </div>
                 {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
-                <p className="meta">제안 @{proposal.proposerName}</p>
+                <p className="meta">
+                  {isOperatorProposalId(proposal.id) ? (
+                    <>
+                      <OperatorBadge /> 런칭용 예시
+                    </>
+                  ) : (
+                    <>제안 @{proposal.proposerName}</>
+                  )}
+                </p>
                 {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
               </div>
             </article>
@@ -357,24 +418,33 @@ function ProposalCard({
   onCancelReport: () => void;
 }) {
   const canVote = voteOpen && proposal.status === "voting";
+  const operator = isOperatorProposalId(proposal.id);
   return (
     <article id={`proposal-${proposal.id}`} className={highlight ? "proposal highlight" : "proposal"}>
       <div className="proposal-rank mono">{String(rank).padStart(2, "0")}</div>
       <div className="proposal-main">
         <div className="proposal-top">
           <h3>{proposal.title}</h3>
-          <StatusBadge proposal={proposal} lead={lead} />
+          <StatusBadge proposal={proposal} lead={lead && proposal.voteCount > 0} />
         </div>
         {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
         <p className="meta">
-          제안 @{proposal.proposerName} · <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
+          {operator ? (
+            <>
+              <OperatorBadge /> 런칭용 예시 · <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
+            </>
+          ) : (
+            <>
+              제안 @{proposal.proposerName || OPERATOR_LABEL} · <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
+            </>
+          )}
         </p>
       </div>
       <div className="proposal-actions">
         <button type="button" className={voted ? "vote on" : "vote"} aria-pressed={voted} disabled={!canVote} onClick={onVote}>
-          {voted ? "찜했어요 ✓" : `이거요! (${proposal.voteCount})`}
+          {voteLabel(voted, proposal.voteCount)}
         </button>
-        {voted ? <span className="mono tally">{proposal.voteCount}</span> : null}
+        {voted && proposal.voteCount > 0 ? <span className="mono tally">{proposal.voteCount}</span> : null}
         <button type="button" className="textish" onClick={onShare}>
           공유
         </button>

@@ -12,16 +12,19 @@ export default function Guestbook() {
   const [nickname, setNickname] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [note, setNote] = useState("");
   const [siteKey, setSiteKey] = useState<string | null>(null);
+  const [requireApproval, setRequireApproval] = useState(false);
   const [pending, setPending] = useState(false);
 
   async function load(): Promise<void> {
     const [list, home] = await Promise.all([
       api<ListResponse>("/api/guestbook"),
-      api<{ turnstileSiteKey: string | null }>("/api/home"),
+      api<{ turnstileSiteKey: string | null; settings?: { requireApproval?: boolean } }>("/api/home"),
     ]);
     setEntries(list.entries);
     setSiteKey(home.turnstileSiteKey);
+    setRequireApproval(Boolean(home.settings?.requireApproval));
   }
 
   useEffect(() => {
@@ -33,14 +36,18 @@ export default function Guestbook() {
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
     setError("");
+    setNote("");
     setPending(true);
     try {
       const turnstileToken = await getTurnstileToken(siteKey);
-      await api("/api/guestbook", {
+      const created = await api<{ entry: GuestbookEntry & { pending?: boolean } }>("/api/guestbook", {
         method: "POST",
         body: JSON.stringify({ nickname, message, turnstileToken }),
       });
       setMessage("");
+      if (created.entry.pending) {
+        setNote("검토 후 방명록에 공개돼요.");
+      }
       await load();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "남기지 못했어요.");
@@ -53,7 +60,7 @@ export default function Guestbook() {
     <section className="guest" aria-label="한 줄 방명록">
       <p className="kicker">WEEK 0 · 커뮤니티</p>
       <h2>한 줄 방명록</h2>
-      <p className="muted">최근 {Math.min(entries.length, 50)}줄 · 최대 50줄이 남아요.</p>
+      <p className="muted">최근 {Math.min(entries.length, 50)}줄 표시 · 최대 50줄까지 보여 줘요.</p>
       <form className="guest-form" onSubmit={(event) => void onSubmit(event)}>
         <label>
           <span className="sr-only">닉네임</span>
@@ -67,6 +74,8 @@ export default function Guestbook() {
           {pending ? "남기는 중" : "남기기"}
         </button>
       </form>
+      {requireApproval ? <p className="note">지금은 확인 후 공개돼요.</p> : null}
+      {note ? <p className="note">{note}</p> : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <ol className="guest-list">
         {entries.length === 0 ? <li className="muted">첫 줄을 남겨 주세요.</li> : null}

@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { IMPOSSIBLE_REASONS, STATUS_LABEL, type ImpossibleReasonId, type ProposalAdmin, type ProposalStatus, type PublicSettings } from "@shared/types";
+import {
+  IMPOSSIBLE_REASONS,
+  STATUS_LABEL,
+  type GuestbookStatus,
+  type ImpossibleReasonId,
+  type ProposalAdmin,
+  type ProposalStatus,
+  type PublicSettings,
+} from "@shared/types";
 import { formatKst } from "@shared/week";
 import { ApiError, api, writeAdminToken } from "@/lib/api";
 import { useToast } from "@/lib/toast";
@@ -9,6 +17,7 @@ interface GuestbookRow {
   nickname: string;
   message: string;
   hidden: boolean;
+  status: GuestbookStatus;
   createdAt: string;
 }
 
@@ -27,6 +36,12 @@ interface Overview {
   guestbook: GuestbookRow[];
   audit: AuditRow[];
 }
+
+const GUESTBOOK_STATUS_LABEL: Record<GuestbookStatus, string> = {
+  pending: "승인 대기",
+  published: "공개",
+  rejected: "거부",
+};
 
 export function Admin() {
   const toast = useToast();
@@ -71,6 +86,15 @@ export function Admin() {
       return item.title.includes(needle) || item.proposerName.includes(needle);
     });
   }, [data, query, status]);
+
+  const pendingProposals = useMemo(
+    () => (data?.proposals ?? []).filter((item) => item.status === "pending"),
+    [data],
+  );
+  const pendingGuestbook = useMemo(
+    () => (data?.guestbook ?? []).filter((item) => item.status === "pending"),
+    [data],
+  );
 
   if (error && !data) {
     return (
@@ -123,9 +147,63 @@ export function Admin() {
         <button type="button" className={data.settings.requireApproval ? "switch-row on" : "switch-row"} onClick={() => void run("/api/admin/settings", { requireApproval: !data.settings.requireApproval })}>
           <span>
             <strong>승인 후 공개</strong>
-            <small>새 제안이 광장에 바로 올라가지 않습니다.</small>
+            <small>새 제안·방명록이 바로 공개되지 않습니다. 기본값은 꺼짐입니다.</small>
           </span>
         </button>
+      </section>
+
+      <section className="stack pending-queue">
+        <h2>
+          승인 대기{" "}
+          <span className="mono">
+            ({pendingProposals.length + pendingGuestbook.length})
+          </span>
+        </h2>
+        {pendingProposals.length === 0 && pendingGuestbook.length === 0 ? (
+          <p className="muted">대기 중인 항목이 없어요.</p>
+        ) : null}
+        {pendingProposals.map((proposal) => (
+          <article key={proposal.id} className="proposal admin-card">
+            <div className="proposal-main">
+              <div className="proposal-top">
+                <h3>{proposal.title}</h3>
+                <span className="badge pending">제안 · 승인 대기</span>
+              </div>
+              <p className="meta">
+                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 주차 {proposal.weekId}
+              </p>
+              {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
+              <div className="admin-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/approve`)}>
+                  승인
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/reject`)}>
+                  거부
+                </button>
+              </div>
+            </div>
+          </article>
+        ))}
+        {pendingGuestbook.map((entry) => (
+          <article key={entry.id} className="proposal admin-card">
+            <div className="proposal-main">
+              <div className="proposal-top">
+                <h3>@{entry.nickname}</h3>
+                <span className="badge pending">방명록 · 승인 대기</span>
+              </div>
+              <p>{entry.message}</p>
+              <p className="meta">{formatKst(entry.createdAt)}</p>
+              <div className="admin-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/guestbook/${entry.id}/approve`)}>
+                  승인
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/guestbook/${entry.id}/reject`)}>
+                  거부
+                </button>
+              </div>
+            </div>
+          </article>
+        ))}
       </section>
 
       <section className="stack">
@@ -162,9 +240,14 @@ export function Admin() {
                   투표 중으로
                 </button>
                 {proposal.status === "pending" ? (
-                  <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/approve`)}>
-                    승인
-                  </button>
+                  <>
+                    <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/approve`)}>
+                      승인
+                    </button>
+                    <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/reject`)}>
+                      거부
+                    </button>
+                  </>
                 ) : null}
                 <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/blind`)}>
                   가리기
@@ -205,12 +288,28 @@ export function Admin() {
           <article key={entry.id} className="proposal">
             <div className="proposal-main">
               <h3>
-                @{entry.nickname} {entry.hidden ? <span className="badge impossible">숨김</span> : null}
+                @{entry.nickname}{" "}
+                <span className={`badge ${entry.status === "published" && !entry.hidden ? "voting" : "pending"}`}>
+                  {entry.hidden && entry.status === "published" ? "숨김" : GUESTBOOK_STATUS_LABEL[entry.status]}
+                </span>
               </h3>
               <p>{entry.message}</p>
-              <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/guestbook/${entry.id}`, { hidden: !entry.hidden })}>
-                {entry.hidden ? "다시 보이기" : "숨기기"}
-              </button>
+              <div className="admin-actions">
+                {entry.status === "pending" ? (
+                  <>
+                    <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/guestbook/${entry.id}/approve`)}>
+                      승인
+                    </button>
+                    <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/guestbook/${entry.id}/reject`)}>
+                      거부
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/guestbook/${entry.id}`, { hidden: !entry.hidden })}>
+                    {entry.hidden ? "다시 보이기" : "숨기기"}
+                  </button>
+                )}
+              </div>
             </div>
           </article>
         ))}

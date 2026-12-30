@@ -60,16 +60,20 @@ export interface ProposalAdmin extends ProposalView {
   reportCount: number;
 }
 
+export type GuestbookStatus = "pending" | "published" | "rejected";
+
 export interface GuestbookEntry {
   id: string;
   nickname: string;
   message: string;
   createdAt: string;
   hidden?: boolean;
+  status?: GuestbookStatus;
 }
 
 export interface PublicSettings {
   writesFrozen: boolean;
+  /** 새 제안·방명록을 승인 후에만 공개. 기본 OFF. */
   requireApproval: boolean;
 }
 
@@ -93,6 +97,8 @@ export interface HallEntry {
   shippedAt: string;
   featureId: string | null;
   category: FeatureCategory | null;
+  /** 시드·런칭 후보 등 운영자가 넣은 기록. */
+  operatorMade: boolean;
 }
 
 export function isImpossibleReason(value: unknown): value is ImpossibleReasonId {

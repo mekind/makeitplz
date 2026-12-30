@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
 import { formatKst } from "@shared/week";
 import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
 import { featureById, features, type FeatureModule } from "@/features/registry";
+import { OperatorBadge } from "@/components/OperatorBadge";
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
 type Filter = (typeof FILTERS)[number];
@@ -60,7 +62,21 @@ export function Gallery() {
               <strong>{feature.title}</strong>
               <span>{feature.blurb}</span>
               <span className="meta">
-                제안 @{feature.proposer} · <span className="mono">{feature.votes}</span>
+                {feature.operatorMade ? (
+                  <>
+                    <OperatorBadge /> 런칭용 시드
+                  </>
+                ) : (
+                  <>
+                    제안 @{feature.proposer || OPERATOR_LABEL}
+                    {feature.votes > 0 ? (
+                      <>
+                        {" "}
+                        · <span className="mono">{feature.votes}</span>
+                      </>
+                    ) : null}
+                  </>
+                )}
               </span>
             </button>
           ))}
@@ -81,7 +97,15 @@ function FeatureRunner({ feature }: { feature: FeatureModule }) {
         <Loaded />
       </Suspense>
       <p className="meta runner-credit">
-        제안 @{feature.proposer} · Week {feature.week} · {formatKst(feature.shippedAt)}
+        {feature.operatorMade ? (
+          <>
+            <OperatorBadge /> Week {feature.week} · {formatKst(feature.shippedAt)}
+          </>
+        ) : (
+          <>
+            제안 @{feature.proposer} · Week {feature.week} · {formatKst(feature.shippedAt)}
+          </>
+        )}
       </p>
     </FeatureErrorBoundary>
   );

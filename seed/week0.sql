@@ -1,6 +1,7 @@
 -- Week 0 seed. Safe to run more than once.
 -- 이번 주 후보와 주차 이월은 POST /api/admin/rollover 가 넣습니다.
 -- 공개 읽기 요청은 시드나 이월을 실행하지 않습니다.
+-- 시드 기능은 운영자가 만든 런칭용이며, 가상 득표·닉네임을 쓰지 않습니다.
 
 INSERT OR IGNORE INTO settings ("key", value) VALUES
   ('writes_frozen', '0'),
@@ -30,9 +31,9 @@ INSERT OR IGNORE INTO proposals (
   '포모도로 타이머',
   '포모도로 타이머',
   '25분 집중, 5분 휴식. 탭을 벗어나면 딴짓으로 기록해요.',
-  '집중하는사람',
+  '운영자',
   'shipped',
-  NULL, NULL, 48, 0, NULL, 0,
+  NULL, NULL, 0, 0, NULL, 0,
   'util',
   'w00-pomodoro',
   NULL,
@@ -45,9 +46,9 @@ INSERT OR IGNORE INTO proposals (
   '픽셀 펫 스위치',
   '픽셀 펫 스위치',
   '실험실 스위치를 켜면 화면 아래에서 주황 블록 펫이 돌아다녀요.',
-  '픽셀정원사',
+  '운영자',
   'shipped',
-  NULL, NULL, 36, 0, NULL, 0,
+  NULL, NULL, 0, 0, NULL, 0,
   'toy',
   'w00-pixel-pet',
   NULL,
@@ -60,9 +61,9 @@ INSERT OR IGNORE INTO proposals (
   '한 줄 방명록',
   '한 줄 방명록',
   '한 줄만 적는 방명록. 링크는 빼고, 최근 50줄만 남아요.',
-  '첫손님',
+  '운영자',
   'shipped',
-  NULL, NULL, 29, 0, NULL, 0,
+  NULL, NULL, 0, 0, NULL, 0,
   'community',
   'w00-guestbook',
   NULL,
