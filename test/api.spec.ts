@@ -595,6 +595,102 @@ describe("selectRolloverWinner", () => {
   });
 });
 
+describe("admin rollover after week0 seed", () => {
+  function freshWeek0Env(): { env: MakeItPlzEnv; sqlite: DatabaseSync } {
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(readFileSync("migrations/0001_init.sql", "utf8"));
+    sqlite.exec(readFileSync("migrations/0002_indexes.sql", "utf8"));
+    sqlite.exec(readFileSync("seed/week0.sql", "utf8"));
+    return {
+      sqlite,
+      env: {
+        DB: createD1(sqlite),
+        ENVIRONMENT: "production",
+        ADMIN_TOKEN: "rollover-token",
+        IP_HASH_SALT: "test-salt",
+      },
+    };
+  }
+
+  async function adminRollover(customEnv: MakeItPlzEnv) {
+    return call(
+      "http://makeitplz.pages.dev/api/admin/rollover",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer rollover-token" },
+        body: "{}",
+      },
+      {},
+      customEnv,
+    );
+  }
+
+  it("seeds launch candidates on the first rollover against a week0-only DB", async () => {
+    const { env, sqlite } = freshWeek0Env();
+    expect(sqlite.prepare("SELECT value FROM settings WHERE key='candidates_seeded'").get()).toEqual({
+      value: "0",
+    });
+    const first = await adminRollover(env);
+    expect(first.status).toBe(200);
+    expect(first.json).toEqual({ ok: true });
+    expect(sqlite.prepare("SELECT value FROM settings WHERE key='candidates_seeded'").get()).toEqual({
+      value: "1",
+    });
+    expect(sqlite.prepare("SELECT count(*) AS n FROM proposals WHERE id LIKE 'seed-candidate%'").get()).toEqual({
+      n: 10,
+    });
+    expect(sqlite.prepare("SELECT count(*) AS n FROM admin_audit WHERE action='rollover'").get()).toEqual({
+      n: 1,
+    });
+
+    const second = await adminRollover(env);
+    expect(second.status).toBe(200);
+    expect(sqlite.prepare("SELECT count(*) AS n FROM proposals WHERE id LIKE 'seed-candidate%'").get()).toEqual({
+      n: 10,
+    });
+    expect(sqlite.prepare("SELECT count(*) AS n FROM admin_audit WHERE action='rollover'").get()).toEqual({
+      n: 2,
+    });
+  });
+
+  it("returns a structured error when DB is not bound", async () => {
+    const customEnv = {
+      ENVIRONMENT: "production",
+      ADMIN_TOKEN: "rollover-token",
+      IP_HASH_SALT: "test-salt",
+    } as unknown as MakeItPlzEnv;
+    const failed = await adminRollover(customEnv);
+    expect(failed.status).toBe(503);
+    expect(failed.json).toMatchObject({ code: "db_unconfigured" });
+  });
+
+  it("rolls back candidate seeding when the D1 batch fails mid-way", async () => {
+    const { env, sqlite } = freshWeek0Env();
+    const base = env.DB;
+    let batches = 0;
+    env.DB = {
+      prepare: (sql: string) => base.prepare(sql),
+      batch: async (statements: unknown[]) => {
+        batches += 1;
+        if (batches >= 2) throw new Error("simulated batch failure");
+        return base.batch(statements as never);
+      },
+      exec: (sql: string) => base.exec(sql),
+    } as unknown as D1Database;
+
+    const failed = await adminRollover(env);
+    expect(failed.status).toBe(500);
+    expect(failed.json).toMatchObject({ code: "internal", step: "seed_candidates" });
+    expect(sqlite.prepare("SELECT value FROM settings WHERE key='candidates_seeded'").get()).toEqual({
+      value: "0",
+    });
+    expect(sqlite.prepare("SELECT count(*) AS n FROM proposals WHERE id LIKE 'seed-candidate%'").get()).toEqual({
+      n: 0,
+    });
+    expect(sqlite.prepare("SELECT count(*) AS n FROM admin_audit").get()).toEqual({ n: 0 });
+  });
+});
+
 describe("migration 0002", () => {
   it("dedupes existing titles before creating the unique index", () => {
     const sqlite = new DatabaseSync(":memory:");
