@@ -3,7 +3,10 @@
  * 런칭·운영 중 문구만 바꿀 때는 이 파일을 고치면 됩니다.
  */
 
+import { closeWeekdayKo, formatCloseClock, kstParts, SCHEDULE, trialCloseIso, trialShipIso } from "./week";
+
 /** 공개 저장소. VITE_SOURCE_URL 이 있으면 프론트에서 그걸 우선합니다. */
+
 export const DEFAULT_SOURCE_URL = "https://github.com/mekind/makeitplz";
 
 /** 삭제 요청·문의 창구. GitHub Issues 링크를 바꿨거나 이메일로 바꾸려면 여기를 수정하세요. */
@@ -69,16 +72,33 @@ export function isFeaturedLaunchCandidate(id: string): boolean {
   return (FEATURED_LAUNCH_CANDIDATE_IDS as readonly string[]).includes(id);
 }
 
+function mdKo(iso: string): string {
+  const parts = kstParts(new Date(iso));
+  return `${parts.month}/${parts.day}`;
+}
+
+function ymdKo(iso: string): string {
+  const parts = kstParts(new Date(iso));
+  const weekday = ["일", "월", "화", "수", "목", "금", "토"][
+    new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay()
+  ];
+  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}(${weekday})`;
+}
+
+const FOURTH_CLOSE = trialCloseIso(SCHEDULE.trialRounds);
+const FIRST_SHIP = trialShipIso(1);
+const FOURTH_SHIP = trialShipIso(SCHEDULE.trialRounds);
+
 /** 제안 폼 옆 운영 규칙. 짧게 유지하고, 모바일에서는 RulesBanner가 접습니다. */
 export const PLAZA_RULES = {
   title: "이번 시즌 운영 안내",
-  summary: "투표 4회 시험 운영(1/4~1/29) · 목요일 배포 목표 · 큰 기능은 축소 구현",
+  summary: `투표 4회 시험 운영(1/4~${mdKo(FOURTH_CLOSE)}) · 목요일 배포 목표 · 큰 기능은 축소 구현`,
   bullets: [
-    "시험 운영: 2027-01-04(월)~01-29(금)에 투표를 4회 진행합니다. 첫 배포는 1/14(목), 마지막 배포는 2/4(목)이 목표입니다.",
-    "일정: 투표는 금요일 23:59에 마감합니다. 1등 기능은 다음 주 목요일 21:00 배포가 목표이며, 늦어도 다음 투표 마감(금요일 23:59) 전까지 배포합니다.",
+    `시험 운영: 2027-01-04(월)~${ymdKo(FOURTH_CLOSE)}에 투표를 4회 진행합니다. 첫 배포는 ${mdKo(FIRST_SHIP)}(목), 마지막 배포는 ${mdKo(FOURTH_SHIP)}(목)이 목표입니다.`,
+    `일정: 투표는 월–일에 열려 있고 매주 ${closeWeekdayKo()}요일 ${formatCloseClock()}에 마감하며, 마감과 동시에 다음 주가 시작됩니다. 1등 기능은 다음 주 목요일 21:00 배포가 목표이며, 늦어도 그 주 ${closeWeekdayKo()}요일 ${formatCloseClock()} 전까지 배포합니다.`,
     "축소 구현: 1등 기능을 한 주에 쓸 수 있는 4~6시간 안에 그대로 만들기 어려우면 범위를 줄여 구현합니다.",
     "차순위: 축소해도 구현할 수 없으면 사유를 공개하고 다음 순위 기능을 구현합니다.",
-    "스킵 주: 쉬는 주는 월 1회까지 미리 공지합니다. 목요일 목표보다 늦어지면 X/Threads에 알리고, 금요일 마감까지 끝내지 못한 기능은 다음 배포 주기에 우선 처리합니다.",
+    `스킵 주: 쉬는 주는 월 1회까지 미리 공지합니다. 목요일 목표보다 늦어지면 X/Threads에 알리고, 다음 주 ${closeWeekdayKo()}요일 마감까지 끝내지 못한 기능은 그다음 주에 우선 처리합니다.`,
     "동점·0표: 최다 득표가 동점이면 운영자가 동점 후보 중에서 고르고, 모두 0표면 그 주는 1등을 정하지 않습니다.",
     "시험 운영이 끝나면 기존 기능과 데이터는 유지한 채 계속 운영, 격주 운영, 종료 중 하나를 정합니다.",
   ],

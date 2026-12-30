@@ -1,4 +1,4 @@
-import { calendarDDay, formatKstMdDowTime } from "@shared/week";
+import { calendarDDay, closeWeekdayKo, formatCloseClock } from "@shared/week";
 import type { PlazaBuildPhase, WeekView } from "@shared/types";
 import { useEffect, useState } from "react";
 
@@ -29,7 +29,6 @@ export function StatusLine({ week, buildPhase }: { week: WeekView; buildPhase: P
 
   const phase = phaseLabel(buildPhase);
   const voteDDay = Math.max(0, calendarDDay(week.voteDeadlineAt, new Date(now)));
-  const shipTarget = formatKstMdDowTime(week.shipsAt);
 
   return (
     <div className="status-line" role="status">
@@ -39,12 +38,10 @@ export function StatusLine({ week, buildPhase }: { week: WeekView; buildPhase: P
       </span>
       {week.voteOpen ? (
         <span>
-          금요일 23:59 마감 <span className="status-dday">D-{voteDDay}</span>
+          {closeWeekdayKo()}요일 {formatCloseClock()} 마감 <span className="status-dday">D-{voteDDay}</span>
         </span>
       ) : (
-        <span>
-          공개 목표 {shipTarget}
-        </span>
+        <span>다음 주 광장으로 넘어가기 전</span>
       )}
     </div>
   );

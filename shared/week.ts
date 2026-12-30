@@ -6,11 +6,31 @@ interface Ymd {
   day: number;
 }
 
-/** 이 주(월요일 id)부터 지난주 1등 제작 카드를 보여 줍니다. 그 전 시험 투표는 제작 주로 치지 않습니다. */
-export const FIRST_BUILD_WEEK_ID = "2027-01-04";
+/**
+ * 확정 일정. 마감·배포·광장 전환 시각의 단일 소스입니다.
+ * 런칭 이후 투표는 월–일, 일요일 23:59 KST 마감입니다.
+ */
+export const SCHEDULE = {
+  final: true,
+  launchDate: "2027-01-04",
+  /** 런칭 전 광장은 2026-12-28 주를 보여 주고, 이 시각에 1회차로 넘어갑니다. */
+  launchPlazaAt: "2027-01-03T12:00:00.000Z",
+  firstCloseDate: "2027-01-10",
+  closeHour: 23,
+  closeMinute: 59,
+  closeSecond: 59,
+  shipHour: 21,
+  shipMinute: 0,
+  trialRounds: 4,
+} as const;
+
+/** 이 주(월요일 id)부터 지난주 1등 제작 카드를 보여 줍니다. */
+export const FIRST_BUILD_WEEK_ID = SCHEDULE.launchDate;
 
 /** 마감이 지난 미배포 1등을 광장에 남겨 두는 최대 주 수. */
 export const BUILD_LOOKBACK_WEEKS = 2;
+
+const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"] as const;
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -59,35 +79,100 @@ function parseMondayId(id: string): Ymd {
   return { year, month, day };
 }
 
-const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"] as const;
-
-function weekdayKo(date: Ymd): string {
-  return WEEKDAY_KO[new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay()] ?? "";
+function weekdayIndex(date: Ymd): number {
+  return new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay();
 }
 
-/** 주차 id에서 일정 시각을 계산합니다. 저장된 weeks.ships_at 은 쓰지 않습니다. */
-export function weekTimesFromMondayId(id: string): Pick<
+function weekdayKo(date: Ymd): string {
+  return WEEKDAY_KO[weekdayIndex(date)] ?? "";
+}
+
+export function isGridWeekId(id: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(id);
+}
+
+export function isLaunchWeekId(id: string): boolean {
+  return isGridWeekId(id) && id >= SCHEDULE.launchDate;
+}
+
+export function isBuildWeekId(id: string): boolean {
+  return isLaunchWeekId(id);
+}
+
+function closeInstantOn(date: Ymd): Date {
+  return kstInstant(date.year, date.month, date.day, SCHEDULE.closeHour, SCHEDULE.closeMinute, SCHEDULE.closeSecond);
+}
+
+function sundayOfMonday(monday: Ymd): Ymd {
+  return addDays(monday.year, monday.month, monday.day, 6);
+}
+
+/** (close, nextClose] 안의 목요일 21:00 KST. */
+function shipTargetAfter(close: Date, nextClose: Date): Date {
+  const start = kstParts(close);
+  for (let offset = 0; offset <= 8; offset += 1) {
+    const day = addDays(start.year, start.month, start.day, offset);
+    if (weekdayIndex(day) !== 4) continue;
+    const ship = kstInstant(day.year, day.month, day.day, SCHEDULE.shipHour, SCHEDULE.shipMinute, 0);
+    if (ship.getTime() > close.getTime() && ship.getTime() <= nextClose.getTime()) return ship;
+  }
+  return kstInstant(start.year, start.month, start.day, SCHEDULE.shipHour, SCHEDULE.shipMinute, 0);
+}
+
+function legacyWeekTimes(monday: Ymd): Pick<
   WeekView,
   "id" | "label" | "startsAt" | "voteDeadlineAt" | "shipsAt" | "shipDeadlineAt" | "switchesAt"
 > {
-  const monday = parseMondayId(id);
   const friday = addDays(monday.year, monday.month, monday.day, 4);
-  const sunday = addDays(monday.year, monday.month, monday.day, 6);
-  const shipThursday = addDays(monday.year, monday.month, monday.day, 10);
-  const shipFriday = addDays(monday.year, monday.month, monday.day, 11);
+  const sunday = sundayOfMonday(monday);
   return {
     id: formatId(monday),
     label: `${monday.year}.${pad(monday.month)}.${pad(monday.day)} 주`,
     startsAt: kstInstant(monday.year, monday.month, monday.day, 0, 0, 0).toISOString(),
     voteDeadlineAt: kstInstant(friday.year, friday.month, friday.day, 23, 59, 59).toISOString(),
-    shipsAt: kstInstant(shipThursday.year, shipThursday.month, shipThursday.day, 21, 0, 0).toISOString(),
-    shipDeadlineAt: kstInstant(shipFriday.year, shipFriday.month, shipFriday.day, 23, 59, 59).toISOString(),
+    shipsAt: kstInstant(sunday.year, sunday.month, sunday.day, 21, 0, 0).toISOString(),
+    shipDeadlineAt: kstInstant(sunday.year, sunday.month, sunday.day, 21, 0, 0).toISOString(),
     switchesAt: kstInstant(sunday.year, sunday.month, sunday.day, 21, 0, 0).toISOString(),
   };
 }
 
-export function isBuildWeekId(id: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(id) && id >= FIRST_BUILD_WEEK_ID;
+function launchWeekTimes(monday: Ymd): Pick<
+  WeekView,
+  "id" | "label" | "startsAt" | "voteDeadlineAt" | "shipsAt" | "shipDeadlineAt" | "switchesAt"
+> {
+  const sunday = sundayOfMonday(monday);
+  const close = closeInstantOn(sunday);
+  const nextSunday = addDays(sunday.year, sunday.month, sunday.day, 7);
+  const nextClose = closeInstantOn(nextSunday);
+  const shipsAt = shipTargetAfter(close, nextClose);
+  const startsAt =
+    formatId(monday) === SCHEDULE.launchDate
+      ? SCHEDULE.launchPlazaAt
+      : kstInstant(monday.year, monday.month, monday.day, 0, 0, 0).toISOString();
+  return {
+    id: formatId(monday),
+    label: `${monday.year}.${pad(monday.month)}.${pad(monday.day)} 주`,
+    startsAt,
+    voteDeadlineAt: close.toISOString(),
+    shipsAt: shipsAt.toISOString(),
+    shipDeadlineAt: nextClose.toISOString(),
+    switchesAt: close.toISOString(),
+  };
+}
+
+/** 주차 id에서 일정 시각을 계산합니다. 저장된 vote_deadline_at / ships_at 은 쓰지 않습니다. */
+export function weekTimesFromMondayId(id: string): Pick<
+  WeekView,
+  "id" | "label" | "startsAt" | "voteDeadlineAt" | "shipsAt" | "shipDeadlineAt" | "switchesAt"
+> {
+  const monday = parseMondayId(id);
+  if (isLaunchWeekId(id)) return launchWeekTimes(monday);
+  return legacyWeekTimes(monday);
+}
+
+export function derivedVoteDeadlineAt(weekId: string, stored?: string | null): string | null {
+  if (isGridWeekId(weekId)) return weekTimesFromMondayId(weekId).voteDeadlineAt;
+  return stored ?? null;
 }
 
 function buildWeek(monday: Ymd, today: Ymd): WeekView {
@@ -104,16 +189,37 @@ function buildWeek(monday: Ymd, today: Ymd): WeekView {
   };
 }
 
-/** 광장에 보여줄 주. 일요일 21:00 KST 가 지나면 다음 월요일 주로 넘어갑니다. */
+function mondayOf(parts: Ymd): Ymd {
+  const weekday = weekdayIndex(parts);
+  return addDays(parts.year, parts.month, parts.day, -((weekday + 6) % 7));
+}
+
+function launchRoundMonday(now: Date): Ymd {
+  const first = parseMondayId(SCHEDULE.launchDate);
+  let monday = first;
+  for (let round = 0; round < 520; round += 1) {
+    const times = launchWeekTimes(monday);
+    if (now.getTime() <= Date.parse(times.voteDeadlineAt)) return monday;
+    monday = addDays(monday.year, monday.month, monday.day, 7);
+  }
+  return monday;
+}
+
+/** 광장에 보여줄 주. 런칭 전에는 일요일 21:00, 이후에는 일요일 23:59 마감과 동시에 다음 주로 넘어갑니다. */
 export function currentWeek(now = new Date()): WeekView {
   const parts = kstParts(now);
-  const weekday = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
-  let monday = addDays(parts.year, parts.month, parts.day, -((weekday + 6) % 7));
-  let week = buildWeek(monday, parts);
-  if (now.getTime() >= Date.parse(week.switchesAt)) {
-    monday = addDays(monday.year, monday.month, monday.day, 7);
-    week = buildWeek(monday, parts);
+  if (now.getTime() < Date.parse(SCHEDULE.launchPlazaAt)) {
+    let monday = mondayOf(parts);
+    let week = buildWeek(monday, parts);
+    if (now.getTime() >= Date.parse(week.switchesAt)) {
+      monday = addDays(monday.year, monday.month, monday.day, 7);
+      week = buildWeek(monday, parts);
+    }
+    const voteOpen = now.getTime() <= Date.parse(week.voteDeadlineAt);
+    return { ...week, voteOpen, phase: voteOpen ? "voting" : "building" };
   }
+  const monday = launchRoundMonday(now);
+  const week = buildWeek(monday, parts);
   const voteOpen = now.getTime() <= Date.parse(week.voteDeadlineAt);
   return { ...week, voteOpen, phase: voteOpen ? "voting" : "building" };
 }
@@ -125,10 +231,15 @@ export function shiftWeekId(id: string, days: number): string {
 
 export function weekFromMondayId(id: string): WeekView {
   const monday = parseMondayId(id);
-  return currentWeek(kstInstant(monday.year, monday.month, monday.day, 12, 0, 0));
+  const times = weekTimesFromMondayId(id);
+  const noon = kstInstant(monday.year, monday.month, monday.day, 12, 0, 0);
+  const probe = isLaunchWeekId(id) ? new Date(Math.max(noon.getTime(), Date.parse(times.startsAt))) : noon;
+  const week = currentWeek(probe);
+  if (week.id === id) return week;
+  return { ...times, phase: "voting", dDay: 0, voteOpen: true };
 }
 
-/** 투표가 열린 주. 주말에는 다음 주 광장으로 제안을 넣습니다. */
+/** 투표가 열린 주. 런칭 전 주말에만 다음 주 광장으로 제안을 넣습니다. */
 export function submissionWeek(now = new Date()): WeekView {
   const current = currentWeek(now);
   if (current.voteOpen) return current;
@@ -154,18 +265,40 @@ export function formatKst(iso: string | null | undefined): string {
   return `${parts.year}.${pad(parts.month)}.${pad(parts.day)}`;
 }
 
-/** 광장 목록용 짧은 날짜 (MM.DD). */
 export function formatKstShort(iso: string | null | undefined): string {
   if (!iso) return "";
   const parts = kstParts(new Date(iso));
   return `${pad(parts.month)}.${pad(parts.day)}`;
 }
 
-/** 예: 1/14(목) 21:00 */
 export function formatKstMdDowTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const parts = kstParts(new Date(iso));
   return `${parts.month}/${parts.day}(${weekdayKo(parts)}) ${pad(parts.hour)}:${pad(parts.minute)}`;
+}
+
+export function formatCloseClock(): string {
+  return `${pad(SCHEDULE.closeHour)}:${pad(SCHEDULE.closeMinute)}`;
+}
+
+export function closeWeekdayKo(): string {
+  return weekdayKo(parseMondayId(SCHEDULE.firstCloseDate));
+}
+
+export function formatShipClock(): string {
+  return `${pad(SCHEDULE.shipHour)}:${pad(SCHEDULE.shipMinute)}`;
+}
+
+export function trialCloseIso(round: number): string {
+  const first = parseMondayId(SCHEDULE.launchDate);
+  const monday = addDays(first.year, first.month, first.day, 7 * (round - 1));
+  return weekTimesFromMondayId(formatId(monday)).voteDeadlineAt;
+}
+
+export function trialShipIso(round: number): string {
+  const first = parseMondayId(SCHEDULE.launchDate);
+  const monday = addDays(first.year, first.month, first.day, 7 * (round - 1));
+  return weekTimesFromMondayId(formatId(monday)).shipsAt;
 }
 
 /** Hall display: "1월 4일 주" from a week label or monday id / ISO. */

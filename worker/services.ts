@@ -20,7 +20,9 @@ import {
 import {
   BUILD_LOOKBACK_WEEKS,
   currentWeek,
+  derivedVoteDeadlineAt,
   isBuildWeekId,
+  isLaunchWeekId,
   kstDayStartIso,
   submissionWeek,
   weekFromMondayId,
@@ -68,20 +70,22 @@ export async function readSettings(db: AppDb): Promise<PublicSettings> {
 
 type WeekTimes = Pick<WeekView, "id" | "label" | "startsAt" | "voteDeadlineAt" | "shipsAt">;
 
-function derivedShipsAt(week: WeekTimes): string {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(week.id)) return weekTimesFromMondayId(week.id).shipsAt;
-  return week.shipsAt;
+function derivedTimes(week: WeekTimes): WeekTimes {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(week.id)) return week;
+  const times = weekTimesFromMondayId(week.id);
+  return { id: times.id, label: times.label, startsAt: times.startsAt, voteDeadlineAt: times.voteDeadlineAt, shipsAt: times.shipsAt };
 }
 
 function weekInsert(db: AppDb, week: WeekTimes, flags: { carryProcessed: number; finalized: number }) {
+  const times = derivedTimes(week);
   return db
     .insert(weeks)
     .values({
-      id: week.id,
-      label: week.label,
-      startsAt: week.startsAt,
-      voteDeadlineAt: week.voteDeadlineAt,
-      shipsAt: derivedShipsAt(week),
+      id: times.id,
+      label: times.label,
+      startsAt: times.startsAt,
+      voteDeadlineAt: times.voteDeadlineAt,
+      shipsAt: times.shipsAt,
       carryProcessed: flags.carryProcessed,
       finalized: flags.finalized,
     })
@@ -189,7 +193,9 @@ export function selectRolloverWinner<T extends RolloverRow>(rows: T[]): { ranked
 }
 
 async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<"done" | "tie" | "skipped"> {
-  if (week.carryProcessed === 1) return "skipped";
+  const fresh = (await db.select().from(weeks).where(eq(weeks.id, week.id)).limit(1))[0];
+  if (!fresh || fresh.carryProcessed === 1) return "skipped";
+  week = fresh;
   const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
   const decision = selectRolloverDecision(rows);
   // Unresolved tie: leave carryProcessed/finalized alone so the operator can pick.
@@ -202,7 +208,10 @@ async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<"d
   // No winner (all-zero week) → nothing carries forward.
   const carry = winner ? ranked.filter((row) => row.id !== winner.id && row.carryCount < 2).slice(0, 2) : [];
   const createdAt = new Date().toISOString();
-  const markWeek = db.update(weeks).set({ carryProcessed: 1, finalized: 1 }).where(eq(weeks.id, week.id));
+  const markWeek = db
+    .update(weeks)
+    .set({ carryProcessed: 1, finalized: 1 })
+    .where(and(eq(weeks.id, week.id), eq(weeks.carryProcessed, 0)));
   const nextWeekInsert = weekInsert(db, nextWeek, { carryProcessed: 0, finalized: 0 });
   const carryInserts = carry.map((row, index) =>
     db
@@ -249,7 +258,8 @@ export async function listPendingTies(db: AppDb, now = new Date()) {
   }[] = [];
   for (const week of due) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(week.id)) continue;
-    if (now.getTime() <= Date.parse(week.voteDeadlineAt)) continue;
+    const deadline = derivedVoteDeadlineAt(week.id, week.voteDeadlineAt);
+    if (!deadline || now.getTime() <= Date.parse(deadline)) continue;
     const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
     const decision = selectRolloverDecision(rows);
     if (decision.kind !== "tie") continue;
@@ -268,7 +278,8 @@ async function carryDueWeeks(db: AppDb, now: Date): Promise<void> {
   const due = await db.select().from(weeks).where(eq(weeks.carryProcessed, 0));
   for (const week of due) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(week.id)) continue;
-    if (now.getTime() <= Date.parse(week.voteDeadlineAt)) continue;
+    const deadline = derivedVoteDeadlineAt(week.id, week.voteDeadlineAt);
+    if (!deadline || now.getTime() <= Date.parse(deadline)) continue;
     await withStep(`carry_week:${week.id}`, () => carryWeek(db, week));
   }
 }
@@ -394,7 +405,29 @@ function isUniqueConflict(error: unknown): boolean {
   return false;
 }
 
+/** 닫힌 런칭 회차만 이월합니다. 읽기 실패로 번지지 않게 호출 쪽에서 삼킵니다. */
+export async function lazyRolloverClosedRounds(env: MakeItPlzEnv, now = new Date()): Promise<void> {
+  const db = getDb(env.DB);
+  if ((await getSetting(db, "writes_frozen")) === "1") return;
+  const due = await db.select().from(weeks).where(eq(weeks.carryProcessed, 0));
+  for (const week of due) {
+    if (!isLaunchWeekId(week.id)) continue;
+    const deadline = derivedVoteDeadlineAt(week.id, week.voteDeadlineAt);
+    if (!deadline || now.getTime() <= Date.parse(deadline)) continue;
+    await carryWeek(db, week);
+  }
+}
+
+async function lazyRolloverQuietly(env: MakeItPlzEnv, now: Date): Promise<void> {
+  try {
+    await lazyRolloverClosedRounds(env, now);
+  } catch {
+    // 공개 읽기는 이월 실패로 깨지지 않습니다.
+  }
+}
+
 export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = new Date()) {
+  await lazyRolloverQuietly(env, now);
   const db = getDb(env.DB);
   const week = currentWeek(now);
   const submission = submissionWeek(now);
@@ -417,7 +450,7 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
   ]);
   const weekRow = weekRows[0];
   const buildPhase = resolvePlazaBuildPhase(week.voteOpen, weekRow?.carryProcessed === 0, active);
-  const previousBuild = await loadPreviousBuild(db, week, now);
+  const previousBuilds = await loadPreviousBuilds(db, week, now);
   const ancestry = await loadProposalAncestry(db, [...active, ...excluded]);
   return {
     week,
@@ -427,7 +460,8 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
     settings: prefs,
     pendingTie: buildPhase === "tie",
     buildPhase,
-    previousBuild,
+    previousBuild: previousBuilds[0] ?? null,
+    previousBuilds,
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
   };
 }
@@ -438,9 +472,10 @@ function isPublicBuildStatus(status: string): boolean {
   return (PUBLIC_BUILD_STATUSES as readonly string[]).includes(status);
 }
 
-function excludedWinnerFrom(rows: ProposalRow[]): ExcludedWinnerView | null {
+function excludedWinnerFrom(rows: ProposalRow[], weekProcessed: boolean): ExcludedWinnerView | null {
+  if (!weekProcessed) return null;
   const impossible = rows
-    .filter((row) => row.status === "impossible")
+    .filter((row) => row.status === "impossible" && row.voteCount > 0)
     .sort((a, b) => b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt));
   const top = impossible[0];
   if (!top) return null;
@@ -482,10 +517,11 @@ async function snapshotWeekBuild(db: AppDb, weekId: string, now: Date): Promise<
   const phase = crowned
     ? resolvePlazaBuildPhase(false, weekRow?.carryProcessed !== 1, rows)
     : resolvePlazaBuildPhase(voteOpen, weekRow?.carryProcessed !== 1, rows);
-  const excludedWinner = excludedWinnerFrom(rows);
+  const weekProcessed = weekRow?.carryProcessed === 1;
+  const excludedWinner = excludedWinnerFrom(rows, weekProcessed);
   const featured = featuredBuildRow(phase, rows);
   const delayed =
-    now.getTime() > Date.parse(times.shipDeadlineAt) && phase !== "shipped" && (phase !== "no_winner" || Boolean(excludedWinner));
+    now.getTime() > Date.parse(times.shipDeadlineAt) && (phase === "winner" || phase === "pending_leader");
   let fallback: PreviousBuildView["fallback"] = null;
   if (excludedWinner) {
     fallback = phase === "winner" || phase === "shipped" ? "building" : "choosing";
@@ -512,15 +548,23 @@ function previousBuildVisible(build: PreviousBuildView, currentVoteOpen: boolean
   return true;
 }
 
-/** 공개 홈 읽기 전용. rollover/쓰기를 하지 않습니다. */
-async function loadPreviousBuild(db: AppDb, current: WeekView, now: Date): Promise<PreviousBuildView | null> {
+function currentWeekBuildVisible(build: PreviousBuildView, currentVoteOpen: boolean): boolean {
+  if (currentVoteOpen) return false;
+  return build.fallback === "choosing" || build.delayed;
+}
+
+/** 공개 홈 읽기 전용. rollover/쓰기를 하지 않습니다. 지연 건을 앞에 둡니다. */
+async function loadPreviousBuilds(db: AppDb, current: WeekView, now: Date): Promise<PreviousBuildView[]> {
+  const builds: PreviousBuildView[] = [];
+  const currentBuild = await snapshotWeekBuild(db, current.id, now);
+  if (currentBuild && currentWeekBuildVisible(currentBuild, current.voteOpen)) builds.push(currentBuild);
   for (let step = 1; step <= BUILD_LOOKBACK_WEEKS; step += 1) {
     const weekId = shiftWeekId(current.id, -7 * step);
     const build = await snapshotWeekBuild(db, weekId, now);
     if (!build) continue;
-    if (previousBuildVisible(build, current.voteOpen)) return build;
+    if (previousBuildVisible(build, current.voteOpen)) builds.push(build);
   }
-  return null;
+  return builds.sort((a, b) => Number(b.delayed) - Number(a.delayed) || b.weekId.localeCompare(a.weekId));
 }
 
 export async function listAdminBuilds(db: AppDb, now = new Date()): Promise<AdminBuildItem[]> {
@@ -538,6 +582,7 @@ export async function listAdminBuilds(db: AppDb, now = new Date()): Promise<Admi
   for (const weekId of [...weekIds].sort().reverse()) {
     const snap = await snapshotWeekBuild(db, weekId, now);
     if (!snap) continue;
+    if (snap.phase === "shipped") continue;
     const inProgress =
       snap.phase === "winner" ||
       snap.phase === "pending_leader" ||
@@ -554,8 +599,9 @@ export async function listAdminBuilds(db: AppDb, now = new Date()): Promise<Admi
       proposalId: snap.proposalId,
       shipsAt: snap.shipsAt,
       shipDeadlineAt: snap.shipDeadlineAt,
-      overdue: now.getTime() > Date.parse(snap.shipDeadlineAt) && snap.phase !== "shipped",
+      overdue: snap.delayed,
       delayed: snap.delayed,
+      fallback: snap.fallback,
       excludedWinner: snap.excludedWinner,
       candidates: rows
         .slice()
@@ -596,6 +642,7 @@ export async function createProposal(
 ) {
   const db = getDb(env.DB);
   const prefs = await readSettings(db);
+  await lazyRolloverQuietly(env, now);
   const target = submissionWeek(now);
   await ensureWeekRow(db, target);
   const status = prefs.requireApproval ? "pending" : "voting";
@@ -628,6 +675,7 @@ export async function createProposal(
 
 export async function toggleVote(env: MakeItPlzEnv, proposalId: string, voterHash: string, now = new Date()) {
   const db = getDb(env.DB);
+  await lazyRolloverQuietly(env, now);
   const proposal = await mustProposal(db, proposalId);
   const week = currentWeek(now);
   if (proposal.weekId !== week.id) throw new HttpError(409, "이번 주 제안이 아니에요.", "wrong_week");
@@ -825,7 +873,8 @@ export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()
 
   const weekRows = await db.select().from(weeks).where(eq(weeks.id, proposal.weekId)).limit(1);
   const week = weekRows[0];
-  if (week && week.carryProcessed === 0 && now.getTime() > Date.parse(week.voteDeadlineAt)) {
+  const deadline = week ? derivedVoteDeadlineAt(week.id, week.voteDeadlineAt) : null;
+  if (week && week.carryProcessed === 0 && deadline && now.getTime() > Date.parse(deadline)) {
     const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
     const decision = selectRolloverDecision(rows);
     if (decision.kind === "tie" && !decision.tied.some((row) => row.id === id)) {
@@ -834,7 +883,7 @@ export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()
   }
 
   if (week && week.carryProcessed === 1) {
-    await withdrawCarriedCopyIfUnvoted(db, proposal);
+    await withdrawCarriedCopy(db, proposal);
   }
 
   await db.update(proposals).set({ status: "voting" }).where(and(eq(proposals.weekId, proposal.weekId), eq(proposals.status, "winner")));
@@ -842,7 +891,7 @@ export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()
   await audit(db, "winner", id, proposal.title);
 
   // Resolving a pending tie (or any past-deadline unprocessed week) completes carry in the same step.
-  if (week && week.carryProcessed === 0 && now.getTime() > Date.parse(week.voteDeadlineAt)) {
+  if (week && week.carryProcessed === 0 && deadline && now.getTime() > Date.parse(deadline)) {
     await withStep(`carry_week:${week.id}`, () => carryWeek(db, week));
   }
 
@@ -878,28 +927,28 @@ export async function restoreProposal(env: MakeItPlzEnv, id: string) {
   return toAdminResolved(db, id);
 }
 
+const CARRY_WITHDRAW_COMMENT = "차순위로 제작하게 되어 이번 투표에서 뺐어요.";
+
 /**
  * After carry, a runner-up may already sit on next week's plaza.
- * Unvoted copies are withdrawn; copies with votes block the promotion.
+ * Voting copies are withdrawn as impossible/policy so existing votes stay recorded.
  */
-async function withdrawCarriedCopyIfUnvoted(db: AppDb, proposal: ProposalRow): Promise<void> {
+async function withdrawCarriedCopy(db: AppDb, proposal: ProposalRow): Promise<void> {
   const nextId = shiftWeekId(proposal.weekId, 7);
   const copies = await db
     .select()
     .from(proposals)
     .where(and(eq(proposals.weekId, nextId), eq(proposals.sourceProposalId, proposal.id)));
   for (const copy of copies) {
-    if (copy.status === "blinded" || copy.status === "impossible") continue;
-    const counted = await db.select({ n: count() }).from(votes).where(eq(votes.proposalId, copy.id));
-    const voteCount = Math.max(copy.voteCount, Number(counted[0]?.n ?? 0));
-    if (voteCount > 0) {
-      throw new HttpError(
-        409,
-        "다음 주 이월 후보에 이미 표가 있어 차순위로 올릴 수 없어요. 이월 후보를 먼저 정리해 주세요.",
-        "carry_has_votes",
-      );
-    }
-    await db.update(proposals).set({ status: "blinded" }).where(eq(proposals.id, copy.id));
+    if (copy.status !== "voting") continue;
+    await db
+      .update(proposals)
+      .set({
+        status: "impossible",
+        impossibleReason: "policy",
+        impossibleComment: CARRY_WITHDRAW_COMMENT,
+      })
+      .where(eq(proposals.id, copy.id));
     await audit(db, "withdraw_carry", copy.id, `${proposal.title} → ${nextId}`);
   }
 }
@@ -917,7 +966,7 @@ export async function approveProposal(env: MakeItPlzEnv, id: string, now = new D
 
   let targetWeekId = proposal.weekId;
   const weekRow = (await db.select().from(weeks).where(eq(weeks.id, proposal.weekId)).limit(1))[0];
-  const deadlineIso = weekRow?.voteDeadlineAt ?? (/^\d{4}-\d{2}-\d{2}$/.test(proposal.weekId) ? weekFromMondayId(proposal.weekId).voteDeadlineAt : null);
+  const deadlineIso = derivedVoteDeadlineAt(proposal.weekId, weekRow?.voteDeadlineAt);
   if (deadlineIso && now.getTime() > Date.parse(deadlineIso)) {
     const target = submissionWeek(now);
     await ensureWeekRow(db, target);

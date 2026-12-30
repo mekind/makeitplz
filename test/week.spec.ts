@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { isOperatorOrigin, isOperatorProposalId, shareDescription } from "../shared/copy";
-import { currentWeek, formatKstMdDowTime, formatWeekLabelKo, weekTimesFromMondayId } from "../shared/week";
+import { isOperatorOrigin, isOperatorProposalId, PLAZA_RULES, shareDescription } from "../shared/copy";
+import { buildCardHeadline } from "../shared/buildCard";
+import {
+  currentWeek,
+  formatKstMdDowTime,
+  formatWeekLabelKo,
+  SCHEDULE,
+  trialCloseIso,
+  trialShipIso,
+  weekTimesFromMondayId,
+} from "../shared/week";
 
 describe("operator origin and share copy", () => {
   it("detects seed ids and walks sourceProposalId chains without trusting proposerName", () => {
@@ -29,59 +38,88 @@ describe("operator origin and share copy", () => {
 });
 
 describe("KST week clock", () => {
-  it("opens Monday noon as the current voting week", () => {
+  it("keeps the pre-launch Friday deadline and Sunday 21:00 switch", () => {
     const week = currentWeek(new Date("2026-12-21T03:00:00.000Z"));
     expect(week.id).toBe("2026-12-21");
-    expect(week.phase).toBe("voting");
     expect(week.voteOpen).toBe(true);
-    expect(week.dDay).toBe(10);
-    expect(week.startsAt).toBe("2026-12-20T15:00:00.000Z");
     expect(week.voteDeadlineAt).toBe("2026-12-25T14:59:59.000Z");
-    expect(week.shipsAt).toBe("2026-12-31T12:00:00.000Z");
-    expect(week.shipDeadlineAt).toBe("2027-01-01T14:59:59.000Z");
     expect(week.switchesAt).toBe("2026-12-27T12:00:00.000Z");
   });
 
-  it("locks votes on Saturday and keeps Thursday as the ship target", () => {
+  it("locks pre-launch votes on Saturday", () => {
     const week = currentWeek(new Date("2026-12-26T03:00:00.000Z"));
     expect(week.id).toBe("2026-12-21");
-    expect(week.phase).toBe("building");
     expect(week.voteOpen).toBe(false);
-    expect(week.dDay).toBe(5);
-    expect(week.shipsAt).toBe("2026-12-31T12:00:00.000Z");
-    expect(week.switchesAt).toBe("2026-12-27T12:00:00.000Z");
   });
 
-  it("rolls to next week at Sunday 21:00 KST without moving shipsAt", () => {
-    const before = currentWeek(new Date("2026-12-27T11:59:59.000Z"));
-    expect(before.id).toBe("2026-12-21");
-    expect(before.shipsAt).toBe("2026-12-31T12:00:00.000Z");
-
+  it("rolls the pre-launch plaza at Sunday 21:00 KST", () => {
     const week = currentWeek(new Date("2026-12-27T12:00:00.000Z"));
     expect(week.id).toBe("2026-12-28");
-    expect(week.phase).toBe("voting");
     expect(week.voteOpen).toBe(true);
-    expect(week.switchesAt).toBe("2027-01-03T12:00:00.000Z");
-    expect(week.shipsAt).toBe("2027-01-07T12:00:00.000Z");
   });
 
-  it("ships week 2027-01-04 on the following Thursday 21:00 KST", () => {
-    const times = weekTimesFromMondayId("2027-01-04");
-    expect(times.voteDeadlineAt).toBe("2027-01-08T14:59:59.000Z");
-    expect(times.shipsAt).toBe("2027-01-14T12:00:00.000Z");
-    expect(times.shipDeadlineAt).toBe("2027-01-15T14:59:59.000Z");
-    expect(times.switchesAt).toBe("2027-01-10T12:00:00.000Z");
-    expect(formatKstMdDowTime(times.shipsAt)).toBe("1/14(목) 21:00");
-  });
-
-  it("keeps the plaza on the launch week until Sunday 21:00 KST on 2027-01-03", () => {
-    const beforeJob = currentWeek(new Date("2027-01-03T11:00:00.000Z")); // 20:00 KST
+  it("keeps the plaza on 2026-12-28 until 2027-01-03 21:00 KST", () => {
+    const beforeJob = currentWeek(new Date("2027-01-03T11:00:00.000Z"));
     expect(beforeJob.id).toBe("2026-12-28");
-    expect(beforeJob.switchesAt).toBe("2027-01-03T12:00:00.000Z");
-
     const switched = currentWeek(new Date("2027-01-03T12:00:00.000Z"));
     expect(switched.id).toBe("2027-01-04");
     expect(switched.voteOpen).toBe(true);
+    expect(switched.voteDeadlineAt).toBe("2027-01-10T14:59:59.000Z");
+  });
+
+  it("closes launch rounds on Sunday 23:59 and ships the following Thursday", () => {
+    expect(SCHEDULE.final).toBe(true);
+    const times = weekTimesFromMondayId("2027-01-04");
+    expect(times.voteDeadlineAt).toBe("2027-01-10T14:59:59.000Z");
+    expect(times.shipsAt).toBe("2027-01-14T12:00:00.000Z");
+    expect(times.shipDeadlineAt).toBe("2027-01-17T14:59:59.000Z");
+    expect(times.switchesAt).toBe(times.voteDeadlineAt);
+    expect(formatKstMdDowTime(times.shipsAt)).toBe("1/14(목) 21:00");
+    expect(trialCloseIso(4)).toBe("2027-01-31T14:59:59.000Z");
+    expect(trialShipIso(4)).toBe("2027-02-04T12:00:00.000Z");
+  });
+
+  it("opens the next round immediately after Sunday 23:59 KST", () => {
+    const stillOpen = currentWeek(new Date("2027-01-10T14:59:59.000Z"));
+    expect(stillOpen.id).toBe("2027-01-04");
+    expect(stillOpen.voteOpen).toBe(true);
+    const next = currentWeek(new Date("2027-01-10T15:00:00.000Z"));
+    expect(next.id).toBe("2027-01-11");
+    expect(next.voteOpen).toBe(true);
+  });
+
+  it("renders plaza rules from the final schedule config", () => {
+    expect(PLAZA_RULES.summary).toBe("투표 4회 시험 운영(1/4~1/31) · 목요일 배포 목표 · 큰 기능은 축소 구현");
+    expect(PLAZA_RULES.bullets[0]).toContain("2027-01-31(일)");
+    expect(PLAZA_RULES.bullets[1]).toContain("일요일 23:59");
+    expect(PLAZA_RULES.bullets.join("\n")).not.toContain("회차");
+  });
+
+  it("lets shipped and delayed headlines win over fallback building", () => {
+    const base = {
+      weekId: "2027-01-04",
+      weekLabel: "2027.01.04 주",
+      title: "차순위",
+      proposalId: "b",
+      featureId: "w00-pomodoro",
+      shipsAt: "2027-01-14T12:00:00.000Z",
+      shipDeadlineAt: "2027-01-17T14:59:59.000Z",
+      delayed: false,
+      excludedWinner: { id: "a", title: "원래 1등", reason: "time" as const, reasonLabel: "규모", comment: "어려움" },
+      fallback: "building" as const,
+    };
+    expect(buildCardHeadline({ ...base, phase: "shipped" }, Date.parse("2027-01-12T03:00:00.000Z"), "2027-01-11")).toBe(
+      "지난주 1등 공개됨",
+    );
+    expect(
+      buildCardHeadline({ ...base, phase: "winner", delayed: true }, Date.parse("2027-01-18T03:00:00.000Z"), "2027-01-11"),
+    ).toBe("지난주 1등 공개 지연");
+    expect(buildCardHeadline({ ...base, phase: "winner" }, Date.parse("2027-01-15T03:00:00.000Z"), "2027-01-11")).toContain(
+      "전까지 공개",
+    );
+    expect(buildCardHeadline({ ...base, weekId: "2027-01-04", phase: "winner" }, Date.parse("2027-01-20T03:00:00.000Z"), "2027-01-18")).toContain(
+      "이전 주",
+    );
   });
 
   it("formats hall week labels as 월 일 주", () => {

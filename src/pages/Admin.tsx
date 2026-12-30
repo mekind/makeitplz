@@ -58,6 +58,7 @@ export function Admin() {
   const [comment, setComment] = useState("");
   const [target, setTarget] = useState<string | null>(null);
   const [token, setToken] = useState("");
+  const [featureIds, setFeatureIds] = useState<Record<string, string>>({});
 
   /**
    * /admin 열릴 때마다 rollover를 먼저 돌립니다.
@@ -209,7 +210,15 @@ export function Admin() {
               <div className="proposal-top">
                 <h3>{build.title ?? "1등 미정"}</h3>
                 <span className={`badge ${build.overdue ? "impossible" : "winner"}`}>
-                  {build.overdue ? "마감 지남" : build.phase === "tie" ? "동점 대기" : "제작 중"}
+                  {build.overdue
+                    ? "마감 지남"
+                    : build.fallback === "choosing"
+                      ? "다음 순위 선택 중"
+                      : build.phase === "tie"
+                        ? "동점 대기"
+                        : build.phase === "pending_leader"
+                          ? "1등 반영 전"
+                          : "제작 중"}
                 </span>
               </div>
               <p className="meta">
@@ -222,29 +231,55 @@ export function Admin() {
                   {build.excludedWinner.comment ? ` · ${build.excludedWinner.comment}` : ""}
                 </p>
               ) : null}
-              <div className="admin-actions">
-                {build.candidates
-                  .filter((candidate) => candidate.status === "voting" || candidate.status === "winner")
-                  .map((candidate) => (
-                    <button
-                      key={candidate.id}
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={() => void run(`/api/admin/proposals/${candidate.id}/winner`)}
-                    >
-                      {candidate.title} · {candidate.voteCount}표 · 1등
-                    </button>
-                  ))}
-                {build.proposalId ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => void run(`/api/admin/proposals/${build.proposalId}/ship`, { featureId: "" })}
-                  >
+              {build.proposalId ? (
+                <form
+                  className="impossible-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void run(`/api/admin/proposals/${build.proposalId}/ship`, {
+                      featureId: featureIds[build.weekId] ?? "",
+                    });
+                  }}
+                >
+                  <input
+                    value={featureIds[build.weekId] ?? ""}
+                    onChange={(event) => setFeatureIds((current) => ({ ...current, [build.weekId]: event.target.value }))}
+                    placeholder="feature id"
+                    maxLength={64}
+                  />
+                  <button className="btn btn-primary" type="submit">
                     배포 완료
                   </button>
-                ) : null}
-              </div>
+                </form>
+              ) : null}
+              {build.phase !== "tie" ? (
+                <details>
+                  <summary>차순위 후보</summary>
+                  <div className="admin-actions">
+                    {build.candidates
+                      .filter((candidate) => candidate.status === "voting")
+                      .map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          className="btn btn-ghost"
+                          onClick={() => {
+                            if (
+                              !window.confirm(
+                                `${candidate.title}을(를) 1등으로 올릴까요? 다음 주 이월 복사본이 투표 중이면 표는 남기고 이번 투표에서 뺍니다.`,
+                              )
+                            ) {
+                              return;
+                            }
+                            void run(`/api/admin/proposals/${candidate.id}/winner`);
+                          }}
+                        >
+                          {candidate.title} · {candidate.voteCount}표 · 1등
+                        </button>
+                      ))}
+                  </div>
+                </details>
+              ) : null}
             </div>
           </article>
         ))}

@@ -1428,11 +1428,11 @@ describe("thursday ship cycle, overlap, and fallback", () => {
     expect(currentWeek(duringVote).voteOpen).toBe(true);
     const home = await listHome(env, "votes", duringVote);
     expect(home.week.shipsAt).toBe("2027-01-21T12:00:00.000Z");
-    expect(home.week.switchesAt).toBe("2027-01-17T12:00:00.000Z");
+    expect(home.week.switchesAt).toBe("2027-01-17T14:59:59.000Z");
     expect(home.previousBuild?.phase).toBe("winner");
     expect(home.previousBuild?.title).toBe("지난주 1등 기능");
     expect(home.previousBuild?.shipsAt).toBe("2027-01-14T12:00:00.000Z");
-    expect(home.previousBuild?.shipDeadlineAt).toBe("2027-01-15T14:59:59.000Z");
+    expect(home.previousBuild?.shipDeadlineAt).toBe("2027-01-17T14:59:59.000Z");
     expect(home.previousBuild?.shipsAt).not.toBe("2027-01-10T12:00:00.000Z");
   });
 
@@ -1504,8 +1504,14 @@ describe("thursday ship cycle, overlap, and fallback", () => {
     ]);
 
     const afterSwitch = new Date("2027-01-11T03:00:00.000Z");
+    expect(
+      resolvePlazaBuildPhase(false, true, [
+        { id: "lead-a", status: "voting", voteCount: 6, createdAt: "2027-01-04T01:00:00.000Z", carryCount: 0 },
+        { id: "lead-b", status: "voting", voteCount: 2, createdAt: "2027-01-04T02:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("pending_leader");
     let home = await listHome(env, "votes", afterSwitch);
-    expect(home.previousBuild?.phase).toBe("pending_leader");
+    expect(home.previousBuild?.phase).toBe("winner");
     expect(home.previousBuild?.title).toBe("단독 선두");
     expect(JSON.stringify(home.previousBuild)).not.toContain("비공개 대기");
     expect(JSON.stringify(home.previousBuild)).not.toContain("secret-pending");
@@ -1581,12 +1587,11 @@ describe("thursday ship cycle, overlap, and fallback", () => {
       reportCount: 0,
       createdAt: "2027-01-04T01:00:00.000Z",
     });
-    const afterNextClose = new Date("2027-01-16T03:00:00.000Z"); // Sat after 2027-01-15 deadline
-    expect(currentWeek(afterNextClose).id).toBe("2027-01-11");
-    expect(currentWeek(afterNextClose).voteOpen).toBe(false);
+    const afterNextClose = new Date("2027-01-17T15:00:00.000Z"); // after Sun 23:59 KST of 2027-01-17
+    expect(currentWeek(afterNextClose).id).toBe("2027-01-18");
+    expect(currentWeek(afterNextClose).voteOpen).toBe(true);
     home = await listHome(env, "votes", afterNextClose);
-    expect(home.previousBuild?.title).toBe("지연된 1등");
-    expect(home.previousBuild?.delayed).toBe(true);
+    expect(home.previousBuilds?.some((item) => item.title === "지연된 1등" && item.delayed)).toBe(true);
   });
 
   it("withdraws an unvoted carry copy when promoting a runner-up, and refuses if it has votes", async () => {
@@ -1648,7 +1653,10 @@ describe("thursday ship cycle, overlap, and fallback", () => {
     const promoted = await call("/api/admin/proposals/runner-up/winner", { method: "POST", body: "{}" });
     expect(promoted.status).toBe(200);
     expect((await db.select().from(proposals).where(eq(proposals.id, "runner-up")))[0]?.status).toBe("winner");
-    expect((await db.select().from(proposals).where(eq(proposals.id, "carry-runner")))[0]?.status).toBe("blinded");
+    const withdrawn = (await db.select().from(proposals).where(eq(proposals.id, "carry-runner")))[0];
+    expect(withdrawn?.status).toBe("impossible");
+    expect(withdrawn?.impossibleReason).toBe("policy");
+    expect(withdrawn?.impossibleComment).toBe("차순위로 제작하게 되어 이번 투표에서 뺐어요.");
 
     const building = await listHome(env, "votes", afterSwitch);
     expect(building.previousBuild?.phase).toBe("winner");
@@ -1656,11 +1664,176 @@ describe("thursday ship cycle, overlap, and fallback", () => {
     expect(building.previousBuild?.title).toBe("차순위 기능");
 
     await db.update(proposals).set({ status: "voting" }).where(eq(proposals.id, "runner-up"));
-    await db.update(proposals).set({ status: "voting", voteCount: 2 }).where(eq(proposals.id, "carry-runner"));
-    const blocked = await call("/api/admin/proposals/runner-up/winner", { method: "POST", body: "{}" });
-    expect(blocked.status).toBe(409);
-    expect(blocked.json?.code).toBe("carry_has_votes");
-    expect((await db.select().from(proposals).where(eq(proposals.id, "runner-up")))[0]?.status).toBe("voting");
+    await db
+      .update(proposals)
+      .set({ status: "voting", voteCount: 2, impossibleReason: null, impossibleComment: null })
+      .where(eq(proposals.id, "carry-runner"));
+    const promotedAgain = await call("/api/admin/proposals/runner-up/winner", { method: "POST", body: "{}" });
+    expect(promotedAgain.status).toBe(200);
+    const votedCopy = (await db.select().from(proposals).where(eq(proposals.id, "carry-runner")))[0];
+    expect(votedCopy?.status).toBe("impossible");
+    expect(votedCopy?.voteCount).toBe(2);
+    expect(votedCopy?.impossibleComment).toBe("차순위로 제작하게 되어 이번 투표에서 뺐어요.");
+  });
+
+  it("lazy-rolls a closed launch week on home read and stays idempotent", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-04", { carryProcessed: 0, finalized: 0 }, "2027-01-03T12:00:00.000Z");
+    await db
+      .update(weeks)
+      .set({ voteDeadlineAt: "2027-01-08T14:59:59.000Z", shipsAt: "2027-01-10T12:00:00.000Z" })
+      .where(eq(weeks.id, "2027-01-04"));
+    await db.insert(proposals).values([
+      {
+        id: "lazy-a",
+        weekId: "2027-01-04",
+        title: "레이지 1등",
+        titleNorm: "레이지 1등",
+        detail: "",
+        proposerName: "가",
+        status: "voting",
+        voteCount: 4,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T01:00:00.000Z",
+      },
+      {
+        id: "lazy-b",
+        weekId: "2027-01-04",
+        title: "레이지 2등",
+        titleNorm: "레이지 2등",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 2,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T02:00:00.000Z",
+      },
+    ]);
+    const afterClose = new Date("2027-01-12T03:00:00.000Z");
+    const [first, second] = await Promise.all([listHome(env, "votes", afterClose), listHome(env, "votes", afterClose)]);
+    expect(first.week.id).toBe("2027-01-11");
+    expect(second.previousBuild?.title).toBe("레이지 1등");
+    expect((await db.select().from(proposals).where(eq(proposals.id, "lazy-a")))[0]?.status).toBe("winner");
+    const carried = await db.select().from(proposals).where(eq(proposals.weekId, "2027-01-11"));
+    expect(carried.filter((row) => row.title === "레이지 2등")).toHaveLength(1);
+  });
+
+  it("does not lazy-roll when writes are frozen or the week is a tie", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-04", { carryProcessed: 0, finalized: 0 });
+    await db.insert(proposals).values([
+      {
+        id: "frz-a",
+        weekId: "2027-01-04",
+        title: "동결 1등",
+        titleNorm: "동결 1등",
+        detail: "",
+        proposerName: "가",
+        status: "voting",
+        voteCount: 3,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T01:00:00.000Z",
+      },
+    ]);
+    await call("/api/admin/settings", { method: "POST", body: JSON.stringify({ writesFrozen: true }) });
+    await listHome(env, "votes", new Date("2027-01-12T03:00:00.000Z"));
+    expect((await db.select().from(proposals).where(eq(proposals.id, "frz-a")))[0]?.status).toBe("voting");
+
+    await call("/api/admin/settings", { method: "POST", body: JSON.stringify({ writesFrozen: false }) });
+    await db.delete(proposals).where(eq(proposals.weekId, "2027-01-04"));
+    await db.insert(proposals).values([
+      {
+        id: "tie-lazy-a",
+        weekId: "2027-01-04",
+        title: "동점 레이지 A",
+        titleNorm: "동점 레이지 A",
+        detail: "",
+        proposerName: "가",
+        status: "voting",
+        voteCount: 5,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T01:00:00.000Z",
+      },
+      {
+        id: "tie-lazy-b",
+        weekId: "2027-01-04",
+        title: "동점 레이지 B",
+        titleNorm: "동점 레이지 B",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 5,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T02:00:00.000Z",
+      },
+    ]);
+    await listHome(env, "votes", new Date("2027-01-12T03:00:00.000Z"));
+    await listHome(env, "votes", new Date("2027-01-12T03:00:00.000Z"));
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2027-01-04")))[0]?.carryProcessed).toBe(0);
+  });
+
+  it("keeps an overdue winner visible beside a newer winner", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-04", { carryProcessed: 1, finalized: 1 });
+    await insertWeek("2027-01-11", { carryProcessed: 1, finalized: 1 });
+    await db.insert(proposals).values([
+      {
+        id: "old-delay",
+        weekId: "2027-01-04",
+        title: "밀린 1등",
+        titleNorm: "밀린 1등",
+        detail: "",
+        proposerName: "가",
+        status: "winner",
+        voteCount: 6,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T01:00:00.000Z",
+      },
+      {
+        id: "new-win",
+        weekId: "2027-01-11",
+        title: "이번 제작 1등",
+        titleNorm: "이번 제작 1등",
+        detail: "",
+        proposerName: "나",
+        status: "winner",
+        voteCount: 4,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-11T01:00:00.000Z",
+      },
+    ]);
+    const home = await listHome(env, "votes", new Date("2027-01-19T03:00:00.000Z"));
+    expect(home.previousBuilds?.[0]?.title).toBe("밀린 1등");
+    expect(home.previousBuilds?.map((item) => item.title)).toEqual(["밀린 1등", "이번 제작 1등"]);
+  });
+
+  it("does not treat an all-zero excluded candidate as a fallback winner", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-04", { carryProcessed: 1, finalized: 1 });
+    await db.insert(proposals).values({
+      id: "zero-imp",
+      weekId: "2027-01-04",
+      title: "0표 제외",
+      titleNorm: "0표 제외",
+      detail: "",
+      proposerName: "가",
+      status: "impossible",
+      impossibleReason: "time",
+      impossibleComment: "표 없음",
+      voteCount: 0,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2027-01-04T01:00:00.000Z",
+    });
+    const home = await listHome(env, "votes", new Date("2027-01-12T03:00:00.000Z"));
+    expect(home.previousBuild).toBeNull();
   });
 
   it("keeps overview settings and proposal/guestbook identity fields", async () => {

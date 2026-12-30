@@ -34,9 +34,9 @@ export interface WeekView {
   voteDeadlineAt: string;
   /** 다음 주 목요일 21:00 KST 공개 목표. 주차 id에서 계산합니다. */
   shipsAt: string;
-  /** 다음 주 금요일 23:59:59 KST 공개 마감. */
+  /** 다음 주 일요일 23:59:59 KST 공개 마감. 다음 투표 마감과 같습니다. */
   shipDeadlineAt: string;
-  /** 같은 주 일요일 21:00 KST 광장 주차 전환. shipsAt 과 분리합니다. */
+  /** 광장 주차 전환. 런칭 전은 일요일 21:00, 이후는 일요일 23:59 마감과 같습니다. */
   switchesAt: string;
   phase: "voting" | "building";
   dDay: number;
@@ -137,7 +137,10 @@ export interface HomeResponse {
   /** 투표 마감 후 최다 득표 동점이라 운영자 선택을 기다리는 중. */
   pendingTie: boolean;
   buildPhase: PlazaBuildPhase;
+  /** 첫 번째 공개 제작 카드. previousBuilds[0] 과 같습니다. */
   previousBuild: PreviousBuildView | null;
+  /** 지연 건을 앞에 둔 공개 제작 카드 목록. */
+  previousBuilds: PreviousBuildView[];
   turnstileSiteKey: string | null;
 }
 
@@ -159,6 +162,7 @@ export interface AdminBuildItem {
   shipDeadlineAt: string;
   overdue: boolean;
   delayed: boolean;
+  fallback: PreviousBuildView["fallback"];
   excludedWinner: ExcludedWinnerView | null;
   candidates: AdminBuildCandidate[];
 }

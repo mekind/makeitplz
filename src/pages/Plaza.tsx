@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
-import { formatKstShort } from "@shared/week";
+import { formatCloseClock, formatKstShort, formatShipClock } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
@@ -269,7 +269,7 @@ export function Plaza() {
           <p className="note plaza-notice">지금은 제안과 투표를 잠시 멈춰 두었어요.</p>
         ) : null}
         {!data.week.voteOpen && !data.settings.writesFrozen ? (
-          <p className="note plaza-notice">투표는 마감됐어요. 지금 남기면 다음 주 광장에 올라가요.</p>
+          <p className="note plaza-notice">이번 주 투표는 마감됐어요. 지금 남기면 다음 주 광장에 올라가요.</p>
         ) : null}
       </>
     );
@@ -367,7 +367,9 @@ export function Plaza() {
 
       {pendingShareNotice ? <div className="plaza-notices plaza-notices-mobile">{pendingBlock()}</div> : null}
 
-      {home.previousBuild ? <BuildCard build={home.previousBuild} /> : null}
+      {(home.previousBuilds ?? (home.previousBuild ? [home.previousBuild] : [])).map((build) => (
+        <BuildCard key={build.weekId} build={build} currentWeekId={home.week.id} />
+      ))}
 
       <Board aria-label="이번 주 후보" id="candidates">
         <div className="propose-mobile-slot">
@@ -520,20 +522,20 @@ export function Plaza() {
           <h3>이번 주 일정</h3>
           <ol>
             <li className={scheduleNow === "week" ? "is-now" : undefined}>
-              <b>월–금</b>
+              <b>월–일</b>
               <span>제안·투표</span>
             </li>
             <li className={scheduleNow === "deadline" ? "is-now" : undefined}>
-              <b>금 23:59</b>
+              <b>일 {formatCloseClock()}</b>
               <span>마감</span>
             </li>
             <li className={scheduleNow === "ship" ? "is-now" : undefined}>
-              <b>다음 주 목 21:00</b>
+              <b>다음 주 목 {formatShipClock()}</b>
               <span>배포 목표</span>
             </li>
             <li>
-              <b>늦어도 금 23:59 전</b>
-              <span>공개 마감</span>
+              <b>다음 주 일 {formatCloseClock()}</b>
+              <span>최종 기한</span>
             </li>
           </ol>
         </Panel>
