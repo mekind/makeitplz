@@ -447,6 +447,20 @@ html[data-input-focus="1"] .pixel-roam {
 .impossible-form { display: grid; grid-template-columns: 180px 1fr auto; gap: 8px; margin-top: 10px; }
 .audit { padding-left: 18px; color: var(--muted); }
 .admin-banner { padding: 12px 14px; background: color-mix(in srgb, var(--lime) 35%, var(--surface)); }
+.tie-queue { gap: 12px; }
+.tie-banner {
+  background: color-mix(in srgb, var(--orange) 28%, var(--surface));
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--orange) 40%, var(--border));
+}
+.tie-week {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+}
 
 .lab-dock { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: grid; justify-items: end; gap: 10px; }
 .lab-fab {

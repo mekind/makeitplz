@@ -132,26 +132,50 @@ async function seedCandidates(db: AppDb, now: Date): Promise<void> {
   ]);
 }
 
+type RolloverRow = { id: string; status: string; voteCount: number; createdAt: string; carryCount: number };
+
+export type RolloverDecision<T extends RolloverRow> =
+  | { kind: "winner"; ranked: T[]; winner: T }
+  | { kind: "none"; ranked: T[] }
+  | { kind: "tie"; ranked: T[]; tied: T[]; topVotes: number };
+
 /**
- * Pick a week winner for rollover.
- * If every eligible candidate has 0 votes and nobody was already marked winner, skip (no winner, no carry).
- * Compatible with PR #2 batch wiring: same inputs/outputs, only the selection rule changes.
+ * Decide how a week should close.
+ * - Existing winner status wins (operator already chose / override).
+ * - All-zero field → no winner, no carry.
+ * - Unique top vote count (>0) → that candidate wins.
+ * - Two or more share the top vote count (>0) → pending tie; do not finalize.
  */
-export function selectRolloverWinner<T extends { id: string; status: string; voteCount: number; createdAt: string; carryCount: number }>(
-  rows: T[],
-): { ranked: T[]; winner: T | undefined } {
+export function selectRolloverDecision<T extends RolloverRow>(rows: T[]): RolloverDecision<T> {
   const ranked = rows
     .filter((row) => row.status === "voting" || row.status === "winner")
     .sort((a, b) => b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt));
   const existingWinner = ranked.find((row) => row.status === "winner");
-  const hasVotes = ranked.some((row) => row.voteCount > 0);
-  const winner = existingWinner ?? (hasVotes ? ranked[0] : undefined);
-  return { ranked, winner };
+  if (existingWinner) return { kind: "winner", ranked, winner: existingWinner };
+
+  const topVotes = ranked.reduce((max, row) => Math.max(max, row.voteCount), 0);
+  if (topVotes <= 0) return { kind: "none", ranked };
+
+  const tied = ranked.filter((row) => row.voteCount === topVotes);
+  if (tied.length === 1) return { kind: "winner", ranked, winner: tied[0]! };
+  return { kind: "tie", ranked, tied, topVotes };
 }
 
-async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<void> {
+/** @deprecated Prefer selectRolloverDecision. Returns a winner only for clear / existing-winner cases. */
+export function selectRolloverWinner<T extends RolloverRow>(rows: T[]): { ranked: T[]; winner: T | undefined } {
+  const decision = selectRolloverDecision(rows);
+  return { ranked: decision.ranked, winner: decision.kind === "winner" ? decision.winner : undefined };
+}
+
+async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<"done" | "tie" | "skipped"> {
+  if (week.carryProcessed === 1) return "skipped";
   const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
-  const { ranked, winner } = selectRolloverWinner(rows);
+  const decision = selectRolloverDecision(rows);
+  // Unresolved tie: leave carryProcessed/finalized alone so the operator can pick.
+  if (decision.kind === "tie") return "tie";
+
+  const winner = decision.kind === "winner" ? decision.winner : undefined;
+  const ranked = decision.ranked;
   const nextId = shiftWeekId(week.id, 7);
   const nextWeek = weekFromMondayId(nextId);
   // No winner (all-zero week) → nothing carries forward.
@@ -187,9 +211,34 @@ async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<vo
       ...carryInserts,
       markWeek,
     ]);
-    return;
+    return "done";
   }
   await db.batch([nextWeekInsert, ...carryInserts, markWeek]);
+  return "done";
+}
+
+export async function listPendingTies(db: AppDb, now = new Date()) {
+  const due = await db.select().from(weeks).where(eq(weeks.carryProcessed, 0));
+  const pending: {
+    weekId: string;
+    weekLabel: string;
+    topVotes: number;
+    candidates: ProposalAdmin[];
+  }[] = [];
+  for (const week of due) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(week.id)) continue;
+    if (now.getTime() <= Date.parse(week.voteDeadlineAt)) continue;
+    const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
+    const decision = selectRolloverDecision(rows);
+    if (decision.kind !== "tie") continue;
+    pending.push({
+      weekId: week.id,
+      weekLabel: week.label,
+      topVotes: decision.topVotes,
+      candidates: decision.tied.map(toAdmin),
+    });
+  }
+  return pending;
 }
 
 async function carryDueWeeks(db: AppDb, now: Date): Promise<void> {
@@ -295,7 +344,7 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
   const week = currentWeek(now);
   const submission = submissionWeek(now);
   const activeOrder = sort === "new" ? [desc(proposals.createdAt)] : [desc(proposals.voteCount), asc(proposals.createdAt)];
-  const [active, excluded, prefs] = await Promise.all([
+  const [active, excluded, prefs, weekRows] = await Promise.all([
     db
       .select()
       .from(proposals)
@@ -309,13 +358,20 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
       .orderBy(desc(proposals.createdAt))
       .limit(HOME_LIMIT),
     readSettings(db),
+    db.select().from(weeks).where(eq(weeks.id, week.id)).limit(1),
   ]);
+  const weekRow = weekRows[0];
+  const pendingTie =
+    !week.voteOpen &&
+    weekRow?.carryProcessed === 0 &&
+    selectRolloverDecision(active).kind === "tie";
   return {
     week,
     submission: { weekId: submission.id, label: submission.label, queued: submission.id !== week.id },
     proposals: active.map(toPublic),
     excluded: excluded.map(toPublic),
     settings: prefs,
+    pendingTie,
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
   };
 }
@@ -501,7 +557,7 @@ export async function createGuestbook(env: MakeItPlzEnv, nickname: string, messa
   return { id, nickname, message, createdAt, pending: status === "pending", status };
 }
 
-export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean) {
+export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean, now = new Date()) {
   const db = getDb(env.DB);
   const proposalRows = await db.select().from(proposals).orderBy(desc(proposals.createdAt)).limit(300);
   const notes = await db.select().from(guestbook).orderBy(desc(guestbook.createdAt)).limit(100);
@@ -509,6 +565,7 @@ export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean) {
   return {
     devBypass,
     settings: await readSettings(db),
+    pendingTies: await listPendingTies(db, now),
     proposals: proposalRows.map(toAdmin),
     guestbook: notes.map((row) => ({
       id: row.id,
@@ -540,15 +597,32 @@ export async function markImpossible(env: MakeItPlzEnv, id: string, reason: Impo
   return toAdmin(await mustProposal(db, id));
 }
 
-export async function markWinner(env: MakeItPlzEnv, id: string) {
+export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()) {
   const db = getDb(env.DB);
   const proposal = await mustProposal(db, id);
-  if (proposal.status === "impossible" || proposal.status === "blinded" || proposal.status === "shipped") {
+  if (proposal.status === "impossible" || proposal.status === "blinded" || proposal.status === "shipped" || proposal.status === "pending") {
     throw new HttpError(409, "이 제안은 1등으로 올릴 수 없어요.", "bad_status");
   }
+
+  const weekRows = await db.select().from(weeks).where(eq(weeks.id, proposal.weekId)).limit(1);
+  const week = weekRows[0];
+  if (week && week.carryProcessed === 0 && now.getTime() > Date.parse(week.voteDeadlineAt)) {
+    const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
+    const decision = selectRolloverDecision(rows);
+    if (decision.kind === "tie" && !decision.tied.some((row) => row.id === id)) {
+      throw new HttpError(409, "동점 후보 중에서만 고를 수 있어요.", "tie_only");
+    }
+  }
+
   await db.update(proposals).set({ status: "voting" }).where(and(eq(proposals.weekId, proposal.weekId), eq(proposals.status, "winner")));
   await db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, id));
   await audit(db, "winner", id, proposal.title);
+
+  // Resolving a pending tie (or any past-deadline unprocessed week) completes carry in the same step.
+  if (week && week.carryProcessed === 0 && now.getTime() > Date.parse(week.voteDeadlineAt)) {
+    await withStep(`carry_week:${week.id}`, () => carryWeek(db, week));
+  }
+
   return toAdmin(await mustProposal(db, id));
 }
 

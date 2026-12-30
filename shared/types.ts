@@ -77,12 +77,21 @@ export interface PublicSettings {
   requireApproval: boolean;
 }
 
+export interface PendingTie {
+  weekId: string;
+  weekLabel: string;
+  topVotes: number;
+  candidates: ProposalAdmin[];
+}
+
 export interface HomeResponse {
   week: WeekView;
   submission: { weekId: string; label: string; queued: boolean };
   proposals: ProposalView[];
   excluded: ProposalView[];
   settings: PublicSettings;
+  /** 투표 마감 후 최다 득표 동점이라 운영자 선택을 기다리는 중. */
+  pendingTie: boolean;
   turnstileSiteKey: string | null;
 }
 

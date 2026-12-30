@@ -574,24 +574,137 @@ describe("proposals, votes, moderation, guestbook", () => {
   });
 });
 
-describe("selectRolloverWinner", () => {
+describe("selectRolloverDecision", () => {
   it("does not invent a winner from an all-zero field", async () => {
-    const { selectRolloverWinner } = await import("../worker/services");
-    const { winner, ranked } = selectRolloverWinner([
+    const { selectRolloverDecision, selectRolloverWinner } = await import("../worker/services");
+    const decision = selectRolloverDecision([
       { id: "a", status: "voting", voteCount: 0, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
       { id: "b", status: "voting", voteCount: 0, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
     ]);
-    expect(ranked).toHaveLength(2);
-    expect(winner).toBeUndefined();
+    expect(decision.kind).toBe("none");
+    expect(decision.ranked).toHaveLength(2);
+    expect(selectRolloverWinner(decision.ranked).winner).toBeUndefined();
   });
 
   it("keeps an explicit winner even at zero votes", async () => {
-    const { selectRolloverWinner } = await import("../worker/services");
-    const { winner } = selectRolloverWinner([
+    const { selectRolloverDecision } = await import("../worker/services");
+    const decision = selectRolloverDecision([
       { id: "a", status: "winner", voteCount: 0, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
       { id: "b", status: "voting", voteCount: 0, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
     ]);
-    expect(winner?.id).toBe("a");
+    expect(decision.kind).toBe("winner");
+    if (decision.kind === "winner") expect(decision.winner.id).toBe("a");
+  });
+
+  it("picks a unique top vote-getter", async () => {
+    const { selectRolloverDecision } = await import("../worker/services");
+    const decision = selectRolloverDecision([
+      { id: "a", status: "voting", voteCount: 5, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      { id: "b", status: "voting", voteCount: 3, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+    ]);
+    expect(decision.kind).toBe("winner");
+    if (decision.kind === "winner") expect(decision.winner.id).toBe("a");
+  });
+
+  it("reports a tie when two or more share the top vote count", async () => {
+    const { selectRolloverDecision } = await import("../worker/services");
+    const decision = selectRolloverDecision([
+      { id: "a", status: "voting", voteCount: 4, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      { id: "b", status: "voting", voteCount: 4, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      { id: "c", status: "voting", voteCount: 1, createdAt: "2026-01-01T02:00:00.000Z", carryCount: 0 },
+    ]);
+    expect(decision.kind).toBe("tie");
+    if (decision.kind === "tie") {
+      expect(decision.topVotes).toBe(4);
+      expect(decision.tied.map((row) => row.id).sort()).toEqual(["a", "b"]);
+    }
+  });
+});
+
+describe("admin rollover ties", () => {
+  it("leaves a tied week unprocessed until the operator picks a tied candidate", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2002-01-07",
+      label: "2002.01.07 주",
+      startsAt: "2002-01-06T15:00:00.000Z",
+      voteDeadlineAt: "2002-01-11T14:59:59.000Z",
+      shipsAt: "2002-01-13T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      { id: "tie-a", weekId: "2002-01-07", title: "동점 A", titleNorm: "동점 A", detail: "", proposerName: "가", status: "voting", voteCount: 6, carryCount: 0, reportCount: 0, createdAt: "2002-01-07T01:00:00.000Z" },
+      { id: "tie-b", weekId: "2002-01-07", title: "동점 B", titleNorm: "동점 B", detail: "", proposerName: "나", status: "voting", voteCount: 6, carryCount: 0, reportCount: 0, createdAt: "2002-01-07T02:00:00.000Z" },
+      { id: "tie-c", weekId: "2002-01-07", title: "차점 C", titleNorm: "차점 C", detail: "", proposerName: "다", status: "voting", voteCount: 2, carryCount: 0, reportCount: 0, createdAt: "2002-01-07T03:00:00.000Z" },
+    ]);
+
+    const first = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(first.status).toBe(200);
+    const weekAfter = await db.select().from(weeks).where(eq(weeks.id, "2002-01-07"));
+    expect(weekAfter[0]?.carryProcessed).toBe(0);
+    expect(weekAfter[0]?.finalized).toBe(0);
+    const statuses = await db.select().from(proposals).where(eq(proposals.weekId, "2002-01-07"));
+    expect(statuses.every((row) => row.status === "voting")).toBe(true);
+    expect((await db.select().from(proposals).where(eq(proposals.weekId, "2002-01-14"))).length).toBe(0);
+
+    const overview = await call("/api/admin/overview");
+    expect(overview.status).toBe(200);
+    const pending = overview.json?.pendingTies as { weekId: string; topVotes: number; candidates: { id: string }[] }[];
+    const tie = pending.find((item) => item.weekId === "2002-01-07");
+    expect(tie?.topVotes).toBe(6);
+    expect(tie?.candidates.map((item) => item.id).sort()).toEqual(["tie-a", "tie-b"]);
+
+    const rejected = await call("/api/admin/proposals/tie-c/winner", { method: "POST", body: "{}" });
+    expect(rejected.status).toBe(409);
+    expect(rejected.json?.code).toBe("tie_only");
+
+    const secondRollover = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(secondRollover.status).toBe(200);
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2002-01-07")))[0]?.carryProcessed).toBe(0);
+
+    const resolved = await call("/api/admin/proposals/tie-b/winner", { method: "POST", body: "{}" });
+    expect(resolved.status).toBe(200);
+    expect(resolved.json?.proposal.status).toBe("winner");
+    const weekDone = await db.select().from(weeks).where(eq(weeks.id, "2002-01-07"));
+    expect(weekDone[0]?.carryProcessed).toBe(1);
+    expect(weekDone[0]?.finalized).toBe(1);
+    const winner = await db.select().from(proposals).where(eq(proposals.id, "tie-b"));
+    expect(winner[0]?.status).toBe("winner");
+    const carried = await db.select().from(proposals).where(eq(proposals.weekId, "2002-01-14"));
+    expect(carried.map((row) => row.title).sort()).toEqual(["동점 A", "차점 C"]);
+    expect(carried.every((row) => row.voteCount === 0 && row.carryCount === 1)).toBe(true);
+
+    const after = await call("/api/admin/overview");
+    const remainingTies = (after.json?.pendingTies ?? []) as { weekId: string }[];
+    expect(remainingTies.some((item) => item.weekId === "2002-01-07")).toBe(false);
+
+    const again = await call("/api/admin/proposals/tie-b/winner", { method: "POST", body: "{}" });
+    expect(again.status).toBe(200);
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2002-01-07")))[0]?.carryProcessed).toBe(1);
+    expect((await db.select().from(proposals).where(eq(proposals.weekId, "2002-01-14"))).length).toBe(2);
+  });
+
+  it("still auto-picks a clear winner and keeps all-zero skip", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2003-01-06",
+      label: "2003.01.06 주",
+      startsAt: "2003-01-05T15:00:00.000Z",
+      voteDeadlineAt: "2003-01-10T14:59:59.000Z",
+      shipsAt: "2003-01-12T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      { id: "clear-a", weekId: "2003-01-06", title: "단독 1등", titleNorm: "단독 1등", detail: "", proposerName: "가", status: "voting", voteCount: 9, carryCount: 0, reportCount: 0, createdAt: "2003-01-06T01:00:00.000Z" },
+      { id: "clear-b", weekId: "2003-01-06", title: "2등", titleNorm: "2등", detail: "", proposerName: "나", status: "voting", voteCount: 4, carryCount: 0, reportCount: 0, createdAt: "2003-01-06T02:00:00.000Z" },
+    ]);
+    const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(rolled.status).toBe(200);
+    expect((await db.select().from(proposals).where(eq(proposals.id, "clear-a")))[0]?.status).toBe("winner");
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2003-01-06")))[0]?.carryProcessed).toBe(1);
+    expect((await db.select().from(proposals).where(eq(proposals.weekId, "2003-01-13"))).map((row) => row.title)).toEqual(["2등"]);
   });
 });
 

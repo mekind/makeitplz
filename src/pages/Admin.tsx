@@ -4,6 +4,7 @@ import {
   STATUS_LABEL,
   type GuestbookStatus,
   type ImpossibleReasonId,
+  type PendingTie,
   type ProposalAdmin,
   type ProposalStatus,
   type PublicSettings,
@@ -32,6 +33,7 @@ interface AuditRow {
 interface Overview {
   devBypass: boolean;
   settings: PublicSettings;
+  pendingTies: PendingTie[];
   proposals: ProposalAdmin[];
   guestbook: GuestbookRow[];
   audit: AuditRow[];
@@ -95,6 +97,10 @@ export function Admin() {
     () => (data?.guestbook ?? []).filter((item) => item.status === "pending"),
     [data],
   );
+  const pendingTieWeekIds = useMemo(
+    () => new Set((data?.pendingTies ?? []).map((tie) => tie.weekId)),
+    [data],
+  );
 
   if (error && !data) {
     return (
@@ -136,6 +142,48 @@ export function Admin() {
         <h1>관리</h1>
       </header>
       {data.devBypass ? <p className="admin-banner">로컬 관리자 우회가 켜져 있어요. 프로덕션에서는 ADMIN_TOKEN 또는 검증된 Access JWT만 통과합니다.</p> : null}
+
+      {(data.pendingTies ?? []).length > 0 ? (
+        <section className="stack tie-queue" aria-label="동점 대기">
+          <h2>동점 대기</h2>
+          <p className="admin-banner tie-banner">
+            투표 마감 후 최다 득표가 동점이에요. 아래 후보 중 하나만 고르면 그 주가 확정되고 차순위가 이월됩니다.
+          </p>
+          {(data.pendingTies ?? []).map((tie) => (
+            <article key={tie.weekId} className="tie-week">
+              <div className="proposal-top">
+                <h3>{tie.weekLabel}</h3>
+                <span className="badge voting mono">{tie.topVotes}표 동점 · {tie.candidates.length}명</span>
+              </div>
+              <div className="stack">
+                {tie.candidates.map((proposal) => (
+                  <article key={proposal.id} className="proposal admin-card">
+                    <div className="proposal-main">
+                      <div className="proposal-top">
+                        <h3>{proposal.title}</h3>
+                        <span className="badge voting">동점 후보</span>
+                      </div>
+                      <p className="meta">
+                        @{proposal.proposerName} · <span className="mono">{proposal.voteCount}</span>표
+                      </p>
+                      {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
+                      <div className="admin-actions">
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => void run(`/api/admin/proposals/${proposal.id}/winner`)}
+                        >
+                          이 후보로 1등 확정
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </article>
+          ))}
+        </section>
+      ) : null}
 
       <section className="admin-switches">
         <button type="button" className={data.settings.writesFrozen ? "switch-row on" : "switch-row"} onClick={() => void run("/api/admin/settings", { writesFrozen: !data.settings.writesFrozen })}>
@@ -230,9 +278,11 @@ export function Admin() {
               </p>
               {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
               <div className="admin-actions">
-                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/winner`)}>
-                  이번 주 1등
-                </button>
+                {pendingTieWeekIds.has(proposal.weekId) ? null : (
+                  <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/winner`)}>
+                    이번 주 1등
+                  </button>
+                )}
                 <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/ship`, { featureId: proposal.featureId ?? "" })}>
                   배포 완료
                 </button>
