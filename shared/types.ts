@@ -32,7 +32,12 @@ export interface WeekView {
   label: string;
   startsAt: string;
   voteDeadlineAt: string;
+  /** 다음 주 목요일 21:00 KST 공개 목표. 주차 id에서 계산합니다. */
   shipsAt: string;
+  /** 다음 주 금요일 23:59:59 KST 공개 마감. */
+  shipDeadlineAt: string;
+  /** 같은 주 일요일 21:00 KST 광장 주차 전환. shipsAt 과 분리합니다. */
+  switchesAt: string;
   phase: "voting" | "building";
   dDay: number;
   voteOpen: boolean;
@@ -97,6 +102,32 @@ export interface PendingTie {
  */
 export type PlazaBuildPhase = "voting" | "pending_leader" | "winner" | "shipped" | "tie" | "no_winner";
 
+export interface ExcludedWinnerView {
+  id: string;
+  title: string;
+  reason: ImpossibleReasonId | null;
+  reasonLabel: string | null;
+  comment: string | null;
+}
+
+/**
+ * 지난주(또는 지연된) 1등 제작 상태. 공개 읽기만으로 계산하며 pending/blinded 는 넣지 않습니다.
+ */
+export interface PreviousBuildView {
+  weekId: string;
+  weekLabel: string;
+  phase: PlazaBuildPhase;
+  title: string | null;
+  proposalId: string | null;
+  featureId: string | null;
+  shipsAt: string;
+  shipDeadlineAt: string;
+  delayed: boolean;
+  excludedWinner: ExcludedWinnerView | null;
+  /** building: 차순위 제작 중. choosing: 운영자가 다음 순위를 고르는 중. */
+  fallback: "building" | "choosing" | null;
+}
+
 export interface HomeResponse {
   week: WeekView;
   submission: { weekId: string; label: string; queued: boolean };
@@ -106,7 +137,30 @@ export interface HomeResponse {
   /** 투표 마감 후 최다 득표 동점이라 운영자 선택을 기다리는 중. */
   pendingTie: boolean;
   buildPhase: PlazaBuildPhase;
+  previousBuild: PreviousBuildView | null;
   turnstileSiteKey: string | null;
+}
+
+export interface AdminBuildCandidate {
+  id: string;
+  title: string;
+  status: ProposalStatus;
+  voteCount: number;
+  proposerName: string;
+}
+
+export interface AdminBuildItem {
+  weekId: string;
+  weekLabel: string;
+  phase: PlazaBuildPhase;
+  title: string | null;
+  proposalId: string | null;
+  shipsAt: string;
+  shipDeadlineAt: string;
+  overdue: boolean;
+  delayed: boolean;
+  excludedWinner: ExcludedWinnerView | null;
+  candidates: AdminBuildCandidate[];
 }
 
 export interface HallEntry {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   IMPOSSIBLE_REASONS,
   STATUS_LABEL,
+  type AdminBuildItem,
   type GuestbookStatus,
   type ImpossibleReasonId,
   type PendingTie,
@@ -9,7 +10,7 @@ import {
   type ProposalStatus,
   type PublicSettings,
 } from "@shared/types";
-import { formatKst } from "@shared/week";
+import { formatKst, formatKstMdDowTime } from "@shared/week";
 import { ReferralStats } from "@/components/ReferralStats";
 import { ApiError, api, writeAdminToken } from "@/lib/api";
 import { useToast } from "@/lib/toast";
@@ -35,6 +36,7 @@ interface Overview {
   devBypass: boolean;
   settings: PublicSettings;
   pendingTies: PendingTie[];
+  builds?: AdminBuildItem[];
   proposals: ProposalAdmin[];
   guestbook: GuestbookRow[];
   audit: AuditRow[];
@@ -197,6 +199,56 @@ export function Admin() {
           ))}
         </section>
       ) : null}
+
+      <section className="stack admin-builds" aria-label="제작 중인 1등">
+        <h2>제작 중인 1등</h2>
+        {(data.builds ?? []).length === 0 ? <p className="muted">지금 제작 중인 1등이 없어요.</p> : null}
+        {(data.builds ?? []).map((build) => (
+          <article key={build.weekId} className="proposal admin-card">
+            <div className="proposal-main">
+              <div className="proposal-top">
+                <h3>{build.title ?? "1등 미정"}</h3>
+                <span className={`badge ${build.overdue ? "impossible" : "winner"}`}>
+                  {build.overdue ? "마감 지남" : build.phase === "tie" ? "동점 대기" : "제작 중"}
+                </span>
+              </div>
+              <p className="meta">
+                {build.weekLabel} · 목표 {formatKstMdDowTime(build.shipsAt)} · 마감 {formatKstMdDowTime(build.shipDeadlineAt)}
+              </p>
+              {build.excludedWinner ? (
+                <p className="note">
+                  제외: {build.excludedWinner.title}
+                  {build.excludedWinner.reasonLabel ? ` · ${build.excludedWinner.reasonLabel}` : ""}
+                  {build.excludedWinner.comment ? ` · ${build.excludedWinner.comment}` : ""}
+                </p>
+              ) : null}
+              <div className="admin-actions">
+                {build.candidates
+                  .filter((candidate) => candidate.status === "voting" || candidate.status === "winner")
+                  .map((candidate) => (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => void run(`/api/admin/proposals/${candidate.id}/winner`)}
+                    >
+                      {candidate.title} · {candidate.voteCount}표 · 1등
+                    </button>
+                  ))}
+                {build.proposalId ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void run(`/api/admin/proposals/${build.proposalId}/ship`, { featureId: "" })}
+                  >
+                    배포 완료
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </article>
+        ))}
+      </section>
 
       <section className="admin-switches">
         <button type="button" className={data.settings.writesFrozen ? "switch-row on" : "switch-row"} onClick={() => void run("/api/admin/settings", { writesFrozen: !data.settings.writesFrozen })}>

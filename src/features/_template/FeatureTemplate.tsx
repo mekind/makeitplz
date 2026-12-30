@@ -1,7 +1,7 @@
 import { Button, FeatureShell, Field } from "@/ui";
 
 /**
- * 새 주말 기능 시작점.
+ * 새 주간 기능 시작점.
  * 1) 이 폴더를 `src/features/wNN-이름/` 으로 복사
  * 2) `registry.ts`에 모듈을 등록
  * 3) 하드코딩 색(#hex) 대신 `@/ui`와 CSS 변수(--mip-*)만 사용

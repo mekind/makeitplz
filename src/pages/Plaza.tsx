@@ -8,6 +8,7 @@ import { leadingVoteIds, splitPlazaCandidates } from "@/lib/plazaList";
 import { useToast } from "@/lib/toast";
 import { getTurnstileToken } from "@/lib/turnstile";
 import { RulesBanner } from "@/components/RulesBanner";
+import { BuildCard } from "@/components/BuildCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatusLine } from "@/components/StatusLine";
 import {
@@ -90,7 +91,7 @@ export function Plaza() {
 
   useEffect(() => {
     if (!home) return;
-    const delay = Date.parse(home.week.shipsAt) - Date.now();
+    const delay = Date.parse(home.week.switchesAt) - Date.now();
     if (delay < 0 || delay > 12 * 60 * 60 * 1000) return;
     const id = window.setTimeout(() => void load(), delay + 800);
     return () => window.clearTimeout(id);
@@ -259,8 +260,7 @@ export function Plaza() {
   const leaders = sort === "votes" ? leadingVoteIds(votingOpen) : new Set<string>();
   const leadTied = leaders.size > 1;
   const showLead = (filter === "all" || filter === "voting") && sort === "votes";
-  const scheduleNow =
-    data.buildPhase === "voting" ? "week" : data.buildPhase === "shipped" ? "ship" : data.week.voteOpen ? "week" : "deadline";
+  const scheduleNow = data.week.voteOpen ? "week" : data.buildPhase === "shipped" ? "ship" : "deadline";
 
   function freezeNotes() {
     return (
@@ -366,6 +366,8 @@ export function Plaza() {
       )}
 
       {pendingShareNotice ? <div className="plaza-notices plaza-notices-mobile">{pendingBlock()}</div> : null}
+
+      {home.previousBuild ? <BuildCard build={home.previousBuild} /> : null}
 
       <Board aria-label="이번 주 후보" id="candidates">
         <div className="propose-mobile-slot">
@@ -519,15 +521,19 @@ export function Plaza() {
           <ol>
             <li className={scheduleNow === "week" ? "is-now" : undefined}>
               <b>월–금</b>
-              <span>제안하고 투표하기</span>
+              <span>제안·투표</span>
             </li>
             <li className={scheduleNow === "deadline" ? "is-now" : undefined}>
               <b>금 23:59</b>
-              <span>투표 마감</span>
+              <span>마감</span>
             </li>
             <li className={scheduleNow === "ship" ? "is-now" : undefined}>
-              <b>일 21:00</b>
-              <span>1등 기능 배포</span>
+              <b>다음 주 목 21:00</b>
+              <span>배포 목표</span>
+            </li>
+            <li>
+              <b>늦어도 금 23:59 전</b>
+              <span>공개 마감</span>
             </li>
           </ol>
         </Panel>

@@ -9,6 +9,7 @@ import type { MakeItPlzEnv } from "../worker/env";
 import { shareDescription } from "../shared/copy";
 import {
   approveProposal,
+  listHome,
   prepareDb,
   resolveOperatorMade,
   resolvePlazaBuildPhase,
@@ -702,6 +703,12 @@ describe("plaza build phase and shipped crown", () => {
         { id: "b", status: "voting", voteCount: 3, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
       ]),
     ).toBe("tie");
+    expect(
+      resolvePlazaBuildPhase(false, false, [
+        { id: "a", status: "impossible", voteCount: 8, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+        { id: "b", status: "voting", voteCount: 5, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("no_winner");
   });
 
   it("does not crown a second winner when a shipped row already settled the week", async () => {
@@ -1373,5 +1380,303 @@ describe("migration 0002", () => {
       { id: "dup-a", title_norm: "같은 제목" },
       { id: "dup-b", title_norm: "같은 제목#dup-b" },
     ]);
+  });
+});
+
+describe("thursday ship cycle, overlap, and fallback", () => {
+  const staleSundayShip = "2027-01-10T12:00:00.000Z";
+
+  async function insertWeek(id: string, flags: { carryProcessed: number; finalized: number }, shipsAt = staleSundayShip) {
+    const db = getDb(env.DB);
+    await db
+      .insert(weeks)
+      .values({
+        id,
+        label: `${id.replaceAll("-", ".")} 주`,
+        startsAt: `${id}T00:00:00.000Z`,
+        voteDeadlineAt: "2099-01-01T00:00:00.000Z",
+        shipsAt,
+        carryProcessed: flags.carryProcessed,
+        finalized: flags.finalized,
+      })
+      .onConflictDoUpdate({
+        target: weeks.id,
+        set: { shipsAt, carryProcessed: flags.carryProcessed, finalized: flags.finalized },
+      });
+  }
+
+  it("derives Thursday ship times from the week id and ignores stale stored ships_at", async () => {
+    await insertWeek("2027-01-04", { carryProcessed: 1, finalized: 1 }, "2027-01-10T12:00:00.000Z");
+    await insertWeek("2027-01-11", { carryProcessed: 0, finalized: 0 }, "2027-01-17T12:00:00.000Z");
+    const db = getDb(env.DB);
+    await db.insert(proposals).values({
+      id: "win-0104",
+      weekId: "2027-01-04",
+      title: "지난주 1등 기능",
+      titleNorm: "지난주 1등 기능",
+      detail: "",
+      proposerName: "가",
+      status: "winner",
+      voteCount: 9,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2027-01-04T01:00:00.000Z",
+    });
+
+    const duringVote = new Date("2027-01-11T03:00:00.000Z"); // Mon 12:00 KST, voting open
+    expect(currentWeek(duringVote).id).toBe("2027-01-11");
+    expect(currentWeek(duringVote).voteOpen).toBe(true);
+    const home = await listHome(env, "votes", duringVote);
+    expect(home.week.shipsAt).toBe("2027-01-21T12:00:00.000Z");
+    expect(home.week.switchesAt).toBe("2027-01-17T12:00:00.000Z");
+    expect(home.previousBuild?.phase).toBe("winner");
+    expect(home.previousBuild?.title).toBe("지난주 1등 기능");
+    expect(home.previousBuild?.shipsAt).toBe("2027-01-14T12:00:00.000Z");
+    expect(home.previousBuild?.shipDeadlineAt).toBe("2027-01-15T14:59:59.000Z");
+    expect(home.previousBuild?.shipsAt).not.toBe("2027-01-10T12:00:00.000Z");
+  });
+
+  it("hides pre-launch test weeks from the build card", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2026-12-28", { carryProcessed: 1, finalized: 1 }, "2027-01-03T12:00:00.000Z");
+    await db.insert(proposals).values({
+      id: "prelaunch-win",
+      weekId: "2026-12-28",
+      title: "시험 주 1등",
+      titleNorm: "시험 주 1등",
+      detail: "",
+      proposerName: "가",
+      status: "winner",
+      voteCount: 4,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2026-12-28T01:00:00.000Z",
+    });
+    const launchMonday = new Date("2027-01-04T03:00:00.000Z");
+    expect(currentWeek(launchMonday).id).toBe("2027-01-04");
+    const home = await listHome(env, "votes", launchMonday);
+    expect(home.previousBuild).toBeNull();
+  });
+
+  it("reports each previous-build state and keeps pending proposals private", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-04", { carryProcessed: 0, finalized: 0 });
+    await db.insert(proposals).values([
+      {
+        id: "lead-a",
+        weekId: "2027-01-04",
+        title: "단독 선두",
+        titleNorm: "단독 선두",
+        detail: "",
+        proposerName: "가",
+        status: "voting",
+        voteCount: 6,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T01:00:00.000Z",
+      },
+      {
+        id: "lead-b",
+        weekId: "2027-01-04",
+        title: "이등",
+        titleNorm: "이등",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 2,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T02:00:00.000Z",
+      },
+      {
+        id: "secret-pending",
+        weekId: "2027-01-04",
+        title: "비공개 대기",
+        titleNorm: "비공개 대기",
+        detail: "",
+        proposerName: "대기",
+        status: "pending",
+        voteCount: 0,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T03:00:00.000Z",
+      },
+    ]);
+
+    const afterSwitch = new Date("2027-01-11T03:00:00.000Z");
+    let home = await listHome(env, "votes", afterSwitch);
+    expect(home.previousBuild?.phase).toBe("pending_leader");
+    expect(home.previousBuild?.title).toBe("단독 선두");
+    expect(JSON.stringify(home.previousBuild)).not.toContain("비공개 대기");
+    expect(JSON.stringify(home.previousBuild)).not.toContain("secret-pending");
+
+    await db.update(weeks).set({ carryProcessed: 1, finalized: 1 }).where(eq(weeks.id, "2027-01-04"));
+    await db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, "lead-a"));
+    home = await listHome(env, "votes", afterSwitch);
+    expect(home.previousBuild?.phase).toBe("winner");
+
+    const afterTarget = new Date("2027-01-14T13:00:00.000Z"); // Thu 22:00 KST, still before Friday deadline
+    home = await listHome(env, "votes", afterTarget);
+    expect(home.week.voteOpen).toBe(true);
+    expect(home.previousBuild?.phase).toBe("winner");
+    expect(Date.parse(home.previousBuild!.shipsAt)).toBeLessThan(afterTarget.getTime());
+    expect(home.previousBuild?.delayed).toBe(false);
+
+    await db
+      .update(proposals)
+      .set({ status: "shipped", featureId: "w00-pomodoro", shippedAt: "2027-01-14T12:10:00.000Z" })
+      .where(eq(proposals.id, "lead-a"));
+    home = await listHome(env, "votes", afterSwitch);
+    expect(home.previousBuild?.phase).toBe("shipped");
+    expect(home.previousBuild?.featureId).toBe("w00-pomodoro");
+  });
+
+  it("shows a tie and a delayed unshipped winner after the next vote closes", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-04", { carryProcessed: 0, finalized: 0 });
+    await db.insert(proposals).values([
+      {
+        id: "tie-build-a",
+        weekId: "2027-01-04",
+        title: "동점 A",
+        titleNorm: "동점 A",
+        detail: "",
+        proposerName: "가",
+        status: "voting",
+        voteCount: 5,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T01:00:00.000Z",
+      },
+      {
+        id: "tie-build-b",
+        weekId: "2027-01-04",
+        title: "동점 B",
+        titleNorm: "동점 B",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 5,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T02:00:00.000Z",
+      },
+    ]);
+    const votingNext = new Date("2027-01-11T03:00:00.000Z");
+    let home = await listHome(env, "votes", votingNext);
+    expect(home.previousBuild?.phase).toBe("tie");
+
+    await db.delete(proposals).where(eq(proposals.weekId, "2027-01-04"));
+    await db.update(weeks).set({ carryProcessed: 1, finalized: 1 }).where(eq(weeks.id, "2027-01-04"));
+    await db.insert(proposals).values({
+      id: "late-win",
+      weekId: "2027-01-04",
+      title: "지연된 1등",
+      titleNorm: "지연된 1등",
+      detail: "",
+      proposerName: "가",
+      status: "winner",
+      voteCount: 7,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2027-01-04T01:00:00.000Z",
+    });
+    const afterNextClose = new Date("2027-01-16T03:00:00.000Z"); // Sat after 2027-01-15 deadline
+    expect(currentWeek(afterNextClose).id).toBe("2027-01-11");
+    expect(currentWeek(afterNextClose).voteOpen).toBe(false);
+    home = await listHome(env, "votes", afterNextClose);
+    expect(home.previousBuild?.title).toBe("지연된 1등");
+    expect(home.previousBuild?.delayed).toBe(true);
+  });
+
+  it("withdraws an unvoted carry copy when promoting a runner-up, and refuses if it has votes", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-04", { carryProcessed: 1, finalized: 1 });
+    await insertWeek("2027-01-11", { carryProcessed: 0, finalized: 0 });
+    await db.insert(proposals).values([
+      {
+        id: "orig-win",
+        weekId: "2027-01-04",
+        title: "원래 1등",
+        titleNorm: "원래 1등",
+        detail: "",
+        proposerName: "가",
+        status: "impossible",
+        impossibleReason: "time",
+        impossibleComment: "한 주에 맞추기 어려움",
+        voteCount: 8,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T01:00:00.000Z",
+      },
+      {
+        id: "runner-up",
+        weekId: "2027-01-04",
+        title: "차순위 기능",
+        titleNorm: "차순위 기능",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 5,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T02:00:00.000Z",
+      },
+      {
+        id: "carry-runner",
+        weekId: "2027-01-11",
+        title: "차순위 기능",
+        titleNorm: "차순위 기능",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 0,
+        carryCount: 1,
+        carryRank: 2,
+        reportCount: 0,
+        sourceProposalId: "runner-up",
+        createdAt: "2027-01-09T01:00:00.000Z",
+      },
+    ]);
+
+    const afterSwitch = new Date("2027-01-11T03:00:00.000Z");
+    const choosing = await listHome(env, "votes", afterSwitch);
+    expect(choosing.previousBuild?.phase).toBe("no_winner");
+    expect(choosing.previousBuild?.fallback).toBe("choosing");
+    expect(choosing.previousBuild?.excludedWinner?.comment).toBe("한 주에 맞추기 어려움");
+
+    const promoted = await call("/api/admin/proposals/runner-up/winner", { method: "POST", body: "{}" });
+    expect(promoted.status).toBe(200);
+    expect((await db.select().from(proposals).where(eq(proposals.id, "runner-up")))[0]?.status).toBe("winner");
+    expect((await db.select().from(proposals).where(eq(proposals.id, "carry-runner")))[0]?.status).toBe("blinded");
+
+    const building = await listHome(env, "votes", afterSwitch);
+    expect(building.previousBuild?.phase).toBe("winner");
+    expect(building.previousBuild?.fallback).toBe("building");
+    expect(building.previousBuild?.title).toBe("차순위 기능");
+
+    await db.update(proposals).set({ status: "voting" }).where(eq(proposals.id, "runner-up"));
+    await db.update(proposals).set({ status: "voting", voteCount: 2 }).where(eq(proposals.id, "carry-runner"));
+    const blocked = await call("/api/admin/proposals/runner-up/winner", { method: "POST", body: "{}" });
+    expect(blocked.status).toBe(409);
+    expect(blocked.json?.code).toBe("carry_has_votes");
+    expect((await db.select().from(proposals).where(eq(proposals.id, "runner-up")))[0]?.status).toBe("voting");
+  });
+
+  it("keeps overview settings and proposal/guestbook identity fields", async () => {
+    const overview = await call("/api/admin/overview");
+    expect(overview.status).toBe(200);
+    expect(typeof overview.json?.settings.requireApproval).toBe("boolean");
+    expect(Array.isArray(overview.json?.proposals)).toBe(true);
+    expect(Array.isArray(overview.json?.guestbook)).toBe(true);
+    expect(Array.isArray(overview.json?.builds)).toBe(true);
+    for (const row of overview.json?.proposals ?? []) {
+      expect(typeof row.id).toBe("string");
+      expect(typeof row.status).toBe("string");
+    }
+    for (const row of overview.json?.guestbook ?? []) {
+      expect(typeof row.id).toBe("string");
+      expect(typeof row.status).toBe("string");
+    }
   });
 });

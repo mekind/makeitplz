@@ -2,18 +2,31 @@ import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { isOperatorOrigin, isOperatorProposalId } from "../shared/copy";
 import {
   isImpossibleReason,
+  reasonLabel,
+  type AdminBuildItem,
+  type ExcludedWinnerView,
   type FeatureCategory,
   type GuestbookStatus,
   type HallEntry,
   type ImpossibleReasonId,
   type PlazaBuildPhase,
+  type PreviousBuildView,
   type ProposalAdmin,
   type ProposalStatus,
   type ProposalView,
   type PublicSettings,
   type WeekView,
 } from "../shared/types";
-import { currentWeek, kstDayStartIso, submissionWeek, weekFromMondayId, shiftWeekId } from "../shared/week";
+import {
+  BUILD_LOOKBACK_WEEKS,
+  currentWeek,
+  isBuildWeekId,
+  kstDayStartIso,
+  submissionWeek,
+  weekFromMondayId,
+  weekTimesFromMondayId,
+  shiftWeekId,
+} from "../shared/week";
 import type { AppDb } from "./db/client";
 import { getDb } from "./db/client";
 import { adminAudit, guestbook, proposals, reports, settings, votes, weeks } from "./db/schema";
@@ -55,6 +68,11 @@ export async function readSettings(db: AppDb): Promise<PublicSettings> {
 
 type WeekTimes = Pick<WeekView, "id" | "label" | "startsAt" | "voteDeadlineAt" | "shipsAt">;
 
+function derivedShipsAt(week: WeekTimes): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(week.id)) return weekTimesFromMondayId(week.id).shipsAt;
+  return week.shipsAt;
+}
+
 function weekInsert(db: AppDb, week: WeekTimes, flags: { carryProcessed: number; finalized: number }) {
   return db
     .insert(weeks)
@@ -63,7 +81,7 @@ function weekInsert(db: AppDb, week: WeekTimes, flags: { carryProcessed: number;
       label: week.label,
       startsAt: week.startsAt,
       voteDeadlineAt: week.voteDeadlineAt,
-      shipsAt: week.shipsAt,
+      shipsAt: derivedShipsAt(week),
       carryProcessed: flags.carryProcessed,
       finalized: flags.finalized,
     })
@@ -399,6 +417,7 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
   ]);
   const weekRow = weekRows[0];
   const buildPhase = resolvePlazaBuildPhase(week.voteOpen, weekRow?.carryProcessed === 0, active);
+  const previousBuild = await loadPreviousBuild(db, week, now);
   const ancestry = await loadProposalAncestry(db, [...active, ...excluded]);
   return {
     week,
@@ -408,8 +427,149 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
     settings: prefs,
     pendingTie: buildPhase === "tie",
     buildPhase,
+    previousBuild,
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
   };
+}
+
+const PUBLIC_BUILD_STATUSES = ["voting", "winner", "shipped", "impossible"] as const;
+
+function isPublicBuildStatus(status: string): boolean {
+  return (PUBLIC_BUILD_STATUSES as readonly string[]).includes(status);
+}
+
+function excludedWinnerFrom(rows: ProposalRow[]): ExcludedWinnerView | null {
+  const impossible = rows
+    .filter((row) => row.status === "impossible")
+    .sort((a, b) => b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt));
+  const top = impossible[0];
+  if (!top) return null;
+  const publicMax = rows
+    .filter((row) => isPublicBuildStatus(row.status))
+    .reduce((max, row) => Math.max(max, row.voteCount), 0);
+  if (top.voteCount < publicMax) return null;
+  return {
+    id: top.id,
+    title: top.title,
+    reason: asReason(top.impossibleReason),
+    reasonLabel: reasonLabel(top.impossibleReason),
+    comment: top.impossibleComment,
+  };
+}
+
+function featuredBuildRow(phase: PlazaBuildPhase, rows: ProposalRow[]): ProposalRow | undefined {
+  if (phase === "shipped") return rows.find((row) => row.status === "shipped");
+  if (phase === "winner") return rows.find((row) => row.status === "winner");
+  if (phase === "pending_leader") {
+    const decision = selectRolloverDecision(rows);
+    return decision.kind === "winner" ? rows.find((row) => row.id === decision.winner.id) : undefined;
+  }
+  return undefined;
+}
+
+async function loadWeekBuildRows(db: AppDb, weekId: string): Promise<ProposalRow[]> {
+  const rows = await db.select().from(proposals).where(eq(proposals.weekId, weekId));
+  return rows.filter((row) => isPublicBuildStatus(row.status));
+}
+
+async function snapshotWeekBuild(db: AppDb, weekId: string, now: Date): Promise<PreviousBuildView | null> {
+  if (!isBuildWeekId(weekId)) return null;
+  const times = weekTimesFromMondayId(weekId);
+  const weekRow = (await db.select().from(weeks).where(eq(weeks.id, weekId)).limit(1))[0];
+  const rows = await loadWeekBuildRows(db, weekId);
+  const voteOpen = now.getTime() <= Date.parse(times.voteDeadlineAt);
+  const crowned = rows.some((row) => row.status === "winner" || row.status === "shipped");
+  const phase = crowned
+    ? resolvePlazaBuildPhase(false, weekRow?.carryProcessed !== 1, rows)
+    : resolvePlazaBuildPhase(voteOpen, weekRow?.carryProcessed !== 1, rows);
+  const excludedWinner = excludedWinnerFrom(rows);
+  const featured = featuredBuildRow(phase, rows);
+  const delayed =
+    now.getTime() > Date.parse(times.shipDeadlineAt) && phase !== "shipped" && (phase !== "no_winner" || Boolean(excludedWinner));
+  let fallback: PreviousBuildView["fallback"] = null;
+  if (excludedWinner) {
+    fallback = phase === "winner" || phase === "shipped" ? "building" : "choosing";
+  }
+  return {
+    weekId,
+    weekLabel: weekRow?.label ?? times.label,
+    phase,
+    title: featured?.title ?? excludedWinner?.title ?? null,
+    proposalId: featured?.id ?? null,
+    featureId: featured?.featureId ?? null,
+    shipsAt: times.shipsAt,
+    shipDeadlineAt: times.shipDeadlineAt,
+    delayed,
+    excludedWinner,
+    fallback,
+  };
+}
+
+function previousBuildVisible(build: PreviousBuildView, currentVoteOpen: boolean): boolean {
+  if (build.delayed) return true;
+  if (!currentVoteOpen) return false;
+  if (build.phase === "no_winner" && !build.excludedWinner) return false;
+  return true;
+}
+
+/** 공개 홈 읽기 전용. rollover/쓰기를 하지 않습니다. */
+async function loadPreviousBuild(db: AppDb, current: WeekView, now: Date): Promise<PreviousBuildView | null> {
+  for (let step = 1; step <= BUILD_LOOKBACK_WEEKS; step += 1) {
+    const weekId = shiftWeekId(current.id, -7 * step);
+    const build = await snapshotWeekBuild(db, weekId, now);
+    if (!build) continue;
+    if (previousBuildVisible(build, current.voteOpen)) return build;
+  }
+  return null;
+}
+
+export async function listAdminBuilds(db: AppDb, now = new Date()): Promise<AdminBuildItem[]> {
+  const current = currentWeek(now);
+  const weekIds = new Set<string>();
+  for (let step = 0; step <= BUILD_LOOKBACK_WEEKS; step += 1) {
+    const weekId = shiftWeekId(current.id, -7 * step);
+    if (isBuildWeekId(weekId)) weekIds.add(weekId);
+  }
+  const winnerRows = await db.select({ weekId: proposals.weekId }).from(proposals).where(eq(proposals.status, "winner"));
+  for (const row of winnerRows) {
+    if (isBuildWeekId(row.weekId)) weekIds.add(row.weekId);
+  }
+  const items: AdminBuildItem[] = [];
+  for (const weekId of [...weekIds].sort().reverse()) {
+    const snap = await snapshotWeekBuild(db, weekId, now);
+    if (!snap) continue;
+    const inProgress =
+      snap.phase === "winner" ||
+      snap.phase === "pending_leader" ||
+      snap.phase === "tie" ||
+      snap.delayed ||
+      snap.fallback !== null;
+    if (!inProgress) continue;
+    const rows = await loadWeekBuildRows(db, weekId);
+    items.push({
+      weekId: snap.weekId,
+      weekLabel: snap.weekLabel,
+      phase: snap.phase,
+      title: snap.title,
+      proposalId: snap.proposalId,
+      shipsAt: snap.shipsAt,
+      shipDeadlineAt: snap.shipDeadlineAt,
+      overdue: now.getTime() > Date.parse(snap.shipDeadlineAt) && snap.phase !== "shipped",
+      delayed: snap.delayed,
+      excludedWinner: snap.excludedWinner,
+      candidates: rows
+        .slice()
+        .sort((a, b) => b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt))
+        .map((row) => ({
+          id: row.id,
+          title: row.title,
+          status: asStatus(row.status),
+          voteCount: row.voteCount,
+          proposerName: row.proposerName,
+        })),
+    });
+  }
+  return items;
 }
 
 /** Public plaza bar — read-only, no rollover side effects. */
@@ -421,8 +581,10 @@ export function resolvePlazaBuildPhase(
   if (voteOpen) return "voting";
   if (rows.some((row) => row.status === "shipped")) return "shipped";
   if (rows.some((row) => row.status === "winner")) return "winner";
+  // Processed weeks must not auto-crown a runner-up after the winner was marked impossible.
+  if (!weekUnprocessed) return "no_winner";
   const decision = selectRolloverDecision(rows);
-  if (decision.kind === "tie" && weekUnprocessed) return "tie";
+  if (decision.kind === "tie") return "tie";
   if (decision.kind === "winner") return "pending_leader";
   return "no_winner";
 }
@@ -622,6 +784,7 @@ export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean, now =
     devBypass,
     settings: await readSettings(db),
     pendingTies: await listPendingTies(db, now),
+    builds: await listAdminBuilds(db, now),
     proposals: proposalRows.map((row) => toAdmin(row, operatorMadeFromMap(row, ancestry))),
     guestbook: notes.map((row) => ({
       id: row.id,
@@ -670,6 +833,10 @@ export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()
     }
   }
 
+  if (week && week.carryProcessed === 1) {
+    await withdrawCarriedCopyIfUnvoted(db, proposal);
+  }
+
   await db.update(proposals).set({ status: "voting" }).where(and(eq(proposals.weekId, proposal.weekId), eq(proposals.status, "winner")));
   await db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, id));
   await audit(db, "winner", id, proposal.title);
@@ -712,10 +879,36 @@ export async function restoreProposal(env: MakeItPlzEnv, id: string) {
 }
 
 /**
+ * After carry, a runner-up may already sit on next week's plaza.
+ * Unvoted copies are withdrawn; copies with votes block the promotion.
+ */
+async function withdrawCarriedCopyIfUnvoted(db: AppDb, proposal: ProposalRow): Promise<void> {
+  const nextId = shiftWeekId(proposal.weekId, 7);
+  const copies = await db
+    .select()
+    .from(proposals)
+    .where(and(eq(proposals.weekId, nextId), eq(proposals.sourceProposalId, proposal.id)));
+  for (const copy of copies) {
+    if (copy.status === "blinded" || copy.status === "impossible") continue;
+    const counted = await db.select({ n: count() }).from(votes).where(eq(votes.proposalId, copy.id));
+    const voteCount = Math.max(copy.voteCount, Number(counted[0]?.n ?? 0));
+    if (voteCount > 0) {
+      throw new HttpError(
+        409,
+        "다음 주 이월 후보에 이미 표가 있어 차순위로 올릴 수 없어요. 이월 후보를 먼저 정리해 주세요.",
+        "carry_has_votes",
+      );
+    }
+    await db.update(proposals).set({ status: "blinded" }).where(eq(proposals.id, copy.id));
+    await audit(db, "withdraw_carry", copy.id, `${proposal.title} → ${nextId}`);
+  }
+}
+
+/**
  * Approve a pending proposal.
  * Before its week's vote deadline: become voting on the same week.
  * After the deadline: place as a fresh voting candidate on submissionWeek(now)
- * (Fri 23:59–Sun 21:00 → next week; later → currently open week). Never counts as a carry.
+ * (Fri 23:59–Sun 21:00 주차 전환 전 → next week; later → currently open week). Never counts as a carry.
  */
 export async function approveProposal(env: MakeItPlzEnv, id: string, now = new Date()) {
   const db = getDb(env.DB);
