@@ -251,7 +251,8 @@ app.post("/api/admin/proposals/:id/restore", async (c) => {
 });
 
 app.post("/api/admin/proposals/:id/approve", async (c) => {
-  return c.json({ proposal: await approveProposal(c.env, c.req.param("id")) });
+  const result = await approveProposal(c.env, c.req.param("id"));
+  return c.json(result);
 });
 
 app.post("/api/admin/proposals/:id/reject", async (c) => {

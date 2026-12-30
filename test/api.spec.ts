@@ -6,7 +6,8 @@ import app from "../worker/app";
 import { getDb } from "../worker/db/client";
 import { proposals, weeks } from "../worker/db/schema";
 import type { MakeItPlzEnv } from "../worker/env";
-import { prepareDb } from "../worker/services";
+import { approveProposal, prepareDb } from "../worker/services";
+import { currentWeek, submissionWeek } from "../shared/week";
 import { createD1 } from "./d1";
 
 interface Jar {
@@ -544,6 +545,96 @@ describe("proposals, votes, moderation, guestbook", () => {
     expect(listed.json?.entries.some((entry: { id: string }) => entry.id === guestId)).toBe(false);
   });
 
+  it("keeps pending proposals through rollover and places late approvals on the open voting week", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2005-01-03",
+      label: "2005.01.03 주",
+      startsAt: "2005-01-02T15:00:00.000Z",
+      voteDeadlineAt: "2005-01-07T14:59:59.000Z",
+      shipsAt: "2005-01-09T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      {
+        id: "pend-late",
+        weekId: "2005-01-03",
+        title: "늦은 승인 후보",
+        titleNorm: "늦은 승인 후보",
+        detail: "",
+        proposerName: "대기",
+        status: "pending",
+        voteCount: 0,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2005-01-03T01:00:00.000Z",
+      },
+      {
+        id: "vote-late-a",
+        weekId: "2005-01-03",
+        title: "마감 투표 A",
+        titleNorm: "마감 투표 A",
+        detail: "",
+        proposerName: "가",
+        status: "voting",
+        voteCount: 3,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2005-01-03T02:00:00.000Z",
+      },
+      {
+        id: "vote-late-b",
+        weekId: "2005-01-03",
+        title: "마감 투표 B",
+        titleNorm: "마감 투표 B",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 1,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2005-01-03T03:00:00.000Z",
+      },
+    ]);
+
+    const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(rolled.status).toBe(200);
+    const stillPending = await db.select().from(proposals).where(eq(proposals.id, "pend-late"));
+    expect(stillPending[0]?.status).toBe("pending");
+    expect(stillPending[0]?.weekId).toBe("2005-01-03");
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2005-01-03")))[0]?.carryProcessed).toBe(1);
+
+    const expected = submissionWeek();
+    const approved = await call("/api/admin/proposals/pend-late/approve", { method: "POST", body: "{}" });
+    expect(approved.status).toBe(200);
+    expect(approved.json?.proposal.status).toBe("voting");
+    expect(approved.json?.proposal.weekId).toBe(expected.id);
+    expect(approved.json?.proposal.carryCount).toBe(0);
+    expect(approved.json?.proposal.carryRank).toBeNull();
+    expect(approved.json?.placedInWeekId).toBe(expected.id);
+    expect(approved.json?.relocated).toBe(true);
+  });
+
+  it("approves in place before the week's vote deadline", async () => {
+    await call("/api/admin/settings", { method: "POST", body: JSON.stringify({ requireApproval: true }) });
+    const created = await call("/api/proposals", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.60" },
+      body: JSON.stringify({ title: "마감 전 승인" }),
+    });
+    const id = created.json?.proposal.id as string;
+    const weekId = created.json?.proposal.weekId as string;
+    expect(created.json?.proposal.status).toBe("pending");
+
+    const approved = await call(`/api/admin/proposals/${id}/approve`, { method: "POST", body: "{}" });
+    expect(approved.status).toBe(200);
+    expect(approved.json?.proposal.status).toBe("voting");
+    expect(approved.json?.proposal.weekId).toBe(weekId);
+    expect(approved.json?.relocated).toBe(false);
+    expect(approved.json?.placedInWeekId).toBe(weekId);
+  });
+
   it("skips a week winner when every candidate has zero votes", async () => {
     const db = getDb(env.DB);
     await db.insert(weeks).values({
@@ -762,6 +853,182 @@ describe("admin rollover ties", () => {
     expect((await db.select().from(proposals).where(eq(proposals.id, "clear-a")))[0]?.status).toBe("winner");
     expect((await db.select().from(weeks).where(eq(weeks.id, "2003-01-06")))[0]?.carryProcessed).toBe(1);
     expect((await db.select().from(proposals).where(eq(proposals.weekId, "2003-01-13"))).map((row) => row.title)).toEqual(["2등"]);
+  });
+});
+
+describe("late proposal approval", () => {
+  it("places approvals between Fri 23:59 and Sun 21:00 KST onto the next week", async () => {
+    const db = getDb(env.DB);
+    // prepareDb already created the 2026-12-28 week row (current week on Dec 30).
+    await db.insert(proposals).values({
+      id: "pend-weekend",
+      weekId: "2026-12-28",
+      title: "주말 승인",
+      titleNorm: "주말 승인",
+      detail: "",
+      proposerName: "대기",
+      status: "pending",
+      voteCount: 0,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2026-12-29T01:00:00.000Z",
+    });
+
+    const saturday = new Date("2027-01-02T06:00:00.000Z"); // Sat 15:00 KST
+    expect(currentWeek(saturday).id).toBe("2026-12-28");
+    expect(currentWeek(saturday).voteOpen).toBe(false);
+    expect(submissionWeek(saturday).id).toBe("2027-01-04");
+
+    const result = await approveProposal(env, "pend-weekend", saturday);
+    expect(result.relocated).toBe(true);
+    expect(result.placedInWeekId).toBe("2027-01-04");
+    expect(result.proposal.status).toBe("voting");
+    expect(result.proposal.carryCount).toBe(0);
+    expect(result.proposal.carryRank).toBeNull();
+    const row = (await db.select().from(proposals).where(eq(proposals.id, "pend-weekend")))[0];
+    expect(row?.weekId).toBe("2027-01-04");
+    expect(row?.carryCount).toBe(0);
+  });
+
+  it("places approvals after Sunday 21:00 KST onto the newly opened week", async () => {
+    const db = getDb(env.DB);
+    await db.insert(proposals).values({
+      id: "pend-after-ship",
+      weekId: "2026-12-28",
+      title: "배포 후 승인",
+      titleNorm: "배포 후 승인",
+      detail: "",
+      proposerName: "대기",
+      status: "pending",
+      voteCount: 0,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2026-12-29T01:00:00.000Z",
+    });
+
+    const afterShip = new Date("2027-01-03T12:00:00.000Z"); // Sun 21:00 KST — rolls to next week
+    expect(currentWeek(afterShip).id).toBe("2027-01-04");
+    expect(submissionWeek(afterShip).id).toBe("2027-01-04");
+
+    const result = await approveProposal(env, "pend-after-ship", afterShip);
+    expect(result.relocated).toBe(true);
+    expect(result.placedInWeekId).toBe("2027-01-04");
+    expect(result.proposal.carryCount).toBe(0);
+  });
+
+  it("rejects duplicate titles in the target week and leaves the proposal pending", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2006-01-02",
+      label: "2006.01.02 주",
+      startsAt: "2006-01-01T15:00:00.000Z",
+      voteDeadlineAt: "2006-01-06T14:59:59.000Z",
+      shipsAt: "2006-01-08T12:00:00.000Z",
+      carryProcessed: 1,
+      finalized: 1,
+    });
+    const open = submissionWeek();
+    await db.insert(proposals).values([
+      {
+        id: "dup-existing",
+        weekId: open.id,
+        title: "중복 제목",
+        titleNorm: "중복 제목",
+        detail: "",
+        proposerName: "기존",
+        status: "voting",
+        voteCount: 2,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2026-01-01T01:00:00.000Z",
+      },
+      {
+        id: "dup-pending",
+        weekId: "2006-01-02",
+        title: "중복 제목",
+        titleNorm: "중복 제목",
+        detail: "",
+        proposerName: "대기",
+        status: "pending",
+        voteCount: 0,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2006-01-02T01:00:00.000Z",
+      },
+    ]);
+
+    const failed = await call("/api/admin/proposals/dup-pending/approve", { method: "POST", body: "{}" });
+    expect(failed.status).toBe(409);
+    expect(failed.json?.code).toBe("duplicate_title");
+    const still = (await db.select().from(proposals).where(eq(proposals.id, "dup-pending")))[0];
+    expect(still?.status).toBe("pending");
+    expect(still?.weekId).toBe("2006-01-02");
+  });
+
+  it("does not consume carry slots when a late approval lands on the open week", async () => {
+    const db = getDb(env.DB);
+    const open = submissionWeek();
+    await db.insert(proposals).values([
+      {
+        id: "already-carried-2",
+        weekId: open.id,
+        title: "이월 2위",
+        titleNorm: "이월 2위",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 0,
+        carryCount: 1,
+        carryRank: 2,
+        reportCount: 0,
+        createdAt: "2026-01-01T01:00:00.000Z",
+      },
+      {
+        id: "already-carried-3",
+        weekId: open.id,
+        title: "이월 3위",
+        titleNorm: "이월 3위",
+        detail: "",
+        proposerName: "다",
+        status: "voting",
+        voteCount: 0,
+        carryCount: 1,
+        carryRank: 3,
+        reportCount: 0,
+        createdAt: "2026-01-01T02:00:00.000Z",
+      },
+    ]);
+    await db.insert(weeks).values({
+      id: "2007-01-01",
+      label: "2007.01.01 주",
+      startsAt: "2006-12-31T15:00:00.000Z",
+      voteDeadlineAt: "2007-01-05T14:59:59.000Z",
+      shipsAt: "2007-01-07T12:00:00.000Z",
+      carryProcessed: 1,
+      finalized: 1,
+    });
+    await db.insert(proposals).values({
+      id: "pend-fresh",
+      weekId: "2007-01-01",
+      title: "신선 승인",
+      titleNorm: "신선 승인",
+      detail: "",
+      proposerName: "대기",
+      status: "pending",
+      voteCount: 0,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2007-01-01T04:00:00.000Z",
+    });
+
+    const approved = await call("/api/admin/proposals/pend-fresh/approve", { method: "POST", body: "{}" });
+    expect(approved.status).toBe(200);
+    expect(approved.json?.placedInWeekId).toBe(open.id);
+    expect(approved.json?.proposal.carryCount).toBe(0);
+    expect(approved.json?.proposal.carryRank).toBeNull();
+    const carriedStill = await db.select().from(proposals).where(eq(proposals.weekId, open.id));
+    expect(carriedStill.filter((row) => row.carryCount === 1)).toHaveLength(2);
+    expect(carriedStill.find((row) => row.id === "pend-fresh")?.carryCount).toBe(0);
   });
 });
 

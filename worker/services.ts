@@ -655,13 +655,50 @@ export async function restoreProposal(env: MakeItPlzEnv, id: string) {
   return toAdmin(await mustProposal(db, id));
 }
 
-export async function approveProposal(env: MakeItPlzEnv, id: string) {
+/**
+ * Approve a pending proposal.
+ * Before its week's vote deadline: become voting on the same week.
+ * After the deadline: place as a fresh voting candidate on submissionWeek(now)
+ * (Fri 23:59–Sun 21:00 → next week; later → currently open week). Never counts as a carry.
+ */
+export async function approveProposal(env: MakeItPlzEnv, id: string, now = new Date()) {
   const db = getDb(env.DB);
   const proposal = await mustProposal(db, id);
   if (proposal.status !== "pending") throw new HttpError(409, "승인 대기 중인 제안이 아니에요.", "not_pending");
-  await db.update(proposals).set({ status: "voting" }).where(eq(proposals.id, id));
-  await audit(db, "approve", id, proposal.title);
-  return toAdmin(await mustProposal(db, id));
+
+  let targetWeekId = proposal.weekId;
+  const weekRow = (await db.select().from(weeks).where(eq(weeks.id, proposal.weekId)).limit(1))[0];
+  const deadlineIso = weekRow?.voteDeadlineAt ?? (/^\d{4}-\d{2}-\d{2}$/.test(proposal.weekId) ? weekFromMondayId(proposal.weekId).voteDeadlineAt : null);
+  if (deadlineIso && now.getTime() > Date.parse(deadlineIso)) {
+    const target = submissionWeek(now);
+    await ensureWeekRow(db, target);
+    targetWeekId = target.id;
+  }
+  const relocated = targetWeekId !== proposal.weekId;
+
+  try {
+    await db
+      .update(proposals)
+      .set({
+        status: "voting",
+        weekId: targetWeekId,
+        // Fresh plaza candidate — do not consume carry slots.
+        voteCount: 0,
+        carryCount: 0,
+        carryRank: null,
+        sourceProposalId: null,
+      })
+      .where(eq(proposals.id, id));
+  } catch (error) {
+    if (isUniqueConflict(error)) {
+      throw new HttpError(409, "옮기려는 주에 같은 제목이 이미 있어요. 승인은 보류 상태로 남겨 두었어요.", "duplicate_title");
+    }
+    throw error;
+  }
+
+  await audit(db, "approve", id, relocated ? `${proposal.title} → ${targetWeekId}` : proposal.title);
+  const updated = toAdmin(await mustProposal(db, id));
+  return { proposal: updated, placedInWeekId: updated.weekId, relocated };
 }
 
 export async function rejectProposal(env: MakeItPlzEnv, id: string) {

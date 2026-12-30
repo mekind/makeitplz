@@ -76,8 +76,15 @@ export function Admin() {
 
   async function run(path: string, body?: unknown): Promise<void> {
     try {
-      await api(path, { method: "POST", body: JSON.stringify(body ?? {}) });
-      toast("반영했어요.");
+      const result = await api<{ proposal?: ProposalAdmin; placedInWeekId?: string; relocated?: boolean }>(
+        path,
+        { method: "POST", body: JSON.stringify(body ?? {}) },
+      );
+      if (result?.relocated && result.placedInWeekId) {
+        toast(`승인했어요. ${result.placedInWeekId} 주 후보로 올렸어요.`);
+      } else {
+        toast("반영했어요.");
+      }
       setTarget(null);
       await load();
     } catch (reasonError) {
