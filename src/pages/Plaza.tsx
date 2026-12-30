@@ -237,14 +237,18 @@ export function Plaza() {
     home.week.voteOpen && !home.pendingTie && sort === "votes" && hasAnyVotes
       ? votingOpen.find((item) => item.voteCount > 0)
       : undefined;
-  const confirmedWinner = active.find((item) => item.status === "winner");
-  const phaseCopy = home.week.voteOpen
-    ? "이번 주 빌드 · 투표 진행 중"
-    : home.pendingTie
-      ? "이번 주 빌드 · 동점, 운영자 선택 대기"
-      : confirmedWinner
-        ? "이번 주 빌드 · 1등 확정, 일요일 배포"
-        : "이번 주 빌드 · 유효 표가 없어 1등을 정하지 않았어요";
+  const phaseCopy =
+    home.buildPhase === "voting"
+      ? "이번 주 빌드 · 투표 진행 중"
+      : home.buildPhase === "tie"
+        ? "이번 주 빌드 · 동점, 운영자 선택 대기"
+        : home.buildPhase === "pending_leader"
+          ? "이번 주 빌드 · 투표 마감, 1등 반영 전"
+          : home.buildPhase === "winner"
+            ? "이번 주 빌드 · 1등 확정, 일요일 배포"
+            : home.buildPhase === "shipped"
+              ? "이번 주 빌드 · 1등 배포 완료"
+              : "이번 주 빌드 · 유효 표가 없어 1등을 정하지 않았어요";
 
   return (
     <div className="stack plaza">

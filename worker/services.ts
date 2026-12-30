@@ -6,6 +6,7 @@ import {
   type GuestbookStatus,
   type HallEntry,
   type ImpossibleReasonId,
+  type PlazaBuildPhase,
   type ProposalAdmin,
   type ProposalStatus,
   type ProposalView,
@@ -150,7 +151,9 @@ export function selectRolloverDecision<T extends RolloverRow>(rows: T[]): Rollov
   const ranked = rows
     .filter((row) => row.status === "voting" || row.status === "winner")
     .sort((a, b) => b.voteCount - a.voteCount || a.createdAt.localeCompare(b.createdAt));
-  const existingWinner = ranked.find((row) => row.status === "winner");
+  // Shipped counts as already crowned — do not pick a second winner on a later rollover.
+  const existingWinner =
+    ranked.find((row) => row.status === "winner") ?? rows.find((row) => row.status === "shipped");
   if (existingWinner) return { kind: "winner", ranked, winner: existingWinner };
 
   const topVotes = ranked.reduce((max, row) => Math.max(max, row.voteCount), 0);
@@ -204,7 +207,8 @@ async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<"d
       })
       .onConflictDoNothing(),
   );
-  if (winner && winner.status !== "winner") {
+  // Only promote voting → winner. Never rewrite an already-shipped crown.
+  if (winner && winner.status === "voting") {
     await db.batch([
       db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, winner.id)),
       nextWeekInsert,
@@ -394,10 +398,7 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
     db.select().from(weeks).where(eq(weeks.id, week.id)).limit(1),
   ]);
   const weekRow = weekRows[0];
-  const pendingTie =
-    !week.voteOpen &&
-    weekRow?.carryProcessed === 0 &&
-    selectRolloverDecision(active).kind === "tie";
+  const buildPhase = resolvePlazaBuildPhase(week.voteOpen, weekRow?.carryProcessed === 0, active);
   const ancestry = await loadProposalAncestry(db, [...active, ...excluded]);
   return {
     week,
@@ -405,9 +406,25 @@ export async function listHome(env: MakeItPlzEnv, sort: "votes" | "new", now = n
     proposals: active.map((row) => toPublic(row, operatorMadeFromMap(row, ancestry))),
     excluded: excluded.map((row) => toPublic(row, operatorMadeFromMap(row, ancestry))),
     settings: prefs,
-    pendingTie,
+    pendingTie: buildPhase === "tie",
+    buildPhase,
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
   };
+}
+
+/** Public plaza bar — read-only, no rollover side effects. */
+export function resolvePlazaBuildPhase(
+  voteOpen: boolean,
+  weekUnprocessed: boolean,
+  rows: RolloverRow[],
+): PlazaBuildPhase {
+  if (voteOpen) return "voting";
+  if (rows.some((row) => row.status === "shipped")) return "shipped";
+  if (rows.some((row) => row.status === "winner")) return "winner";
+  const decision = selectRolloverDecision(rows);
+  if (decision.kind === "tie" && weekUnprocessed) return "tie";
+  if (decision.kind === "winner") return "pending_leader";
+  return "no_winner";
 }
 
 export async function createProposal(

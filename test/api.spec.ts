@@ -7,7 +7,13 @@ import { getDb } from "../worker/db/client";
 import { proposals, weeks } from "../worker/db/schema";
 import type { MakeItPlzEnv } from "../worker/env";
 import { shareDescription } from "../shared/copy";
-import { approveProposal, prepareDb, resolveOperatorMade } from "../worker/services";
+import {
+  approveProposal,
+  prepareDb,
+  resolveOperatorMade,
+  resolvePlazaBuildPhase,
+  selectRolloverDecision,
+} from "../worker/services";
 import { currentWeek, submissionWeek } from "../shared/week";
 import { createD1 } from "./d1";
 
@@ -663,6 +669,110 @@ describe("proposals, votes, moderation, guestbook", () => {
     expect(week[0]?.carryProcessed).toBe(1);
     const carried = await db.select().from(proposals).where(eq(proposals.weekId, "2001-01-08"));
     expect(carried).toEqual([]);
+  });
+});
+
+describe("plaza build phase and shipped crown", () => {
+  it("reports pending_leader before rollover and shipped after ship without needing admin rollover", async () => {
+    expect(
+      resolvePlazaBuildPhase(false, true, [
+        { id: "a", status: "voting", voteCount: 5, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+        { id: "b", status: "voting", voteCount: 2, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("pending_leader");
+    expect(
+      resolvePlazaBuildPhase(false, true, [
+        { id: "a", status: "winner", voteCount: 5, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("winner");
+    expect(
+      resolvePlazaBuildPhase(false, false, [
+        { id: "a", status: "shipped", voteCount: 5, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+        { id: "b", status: "voting", voteCount: 9, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("shipped");
+    expect(
+      resolvePlazaBuildPhase(false, true, [
+        { id: "a", status: "voting", voteCount: 0, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("no_winner");
+    expect(
+      resolvePlazaBuildPhase(false, true, [
+        { id: "a", status: "voting", voteCount: 3, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+        { id: "b", status: "voting", voteCount: 3, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      ]),
+    ).toBe("tie");
+  });
+
+  it("does not crown a second winner when a shipped row already settled the week", async () => {
+    const decision = selectRolloverDecision([
+      { id: "shipped-one", status: "shipped", voteCount: 2, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+      { id: "other", status: "voting", voteCount: 99, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+    ]);
+    expect(decision.kind).toBe("winner");
+    if (decision.kind === "winner") expect(decision.winner.id).toBe("shipped-one");
+
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2009-01-05",
+      label: "2009.01.05 주",
+      startsAt: "2009-01-04T15:00:00.000Z",
+      voteDeadlineAt: "2009-01-09T14:59:59.000Z",
+      shipsAt: "2009-01-11T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      {
+        id: "tie-ship-a",
+        weekId: "2009-01-05",
+        title: "동점 후 배포",
+        titleNorm: "동점 후 배포",
+        detail: "",
+        proposerName: "가",
+        status: "shipped",
+        voteCount: 4,
+        carryCount: 0,
+        reportCount: 0,
+        featureId: "w00-pomodoro",
+        shippedAt: "2009-01-11T12:00:00.000Z",
+        createdAt: "2009-01-05T01:00:00.000Z",
+      },
+      {
+        id: "tie-ship-b",
+        weekId: "2009-01-05",
+        title: "다른 동점",
+        titleNorm: "다른 동점",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 4,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2009-01-05T02:00:00.000Z",
+      },
+      {
+        id: "tie-ship-c",
+        weekId: "2009-01-05",
+        title: "표 많은 후보",
+        titleNorm: "표 많은 후보",
+        detail: "",
+        proposerName: "다",
+        status: "voting",
+        voteCount: 20,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2009-01-05T03:00:00.000Z",
+      },
+    ]);
+
+    const rolled = await call("/api/admin/rollover", { method: "POST", body: "{}" });
+    expect(rolled.status).toBe(200);
+    expect((await db.select().from(proposals).where(eq(proposals.id, "tie-ship-a")))[0]?.status).toBe("shipped");
+    expect((await db.select().from(proposals).where(eq(proposals.id, "tie-ship-c")))[0]?.status).toBe("voting");
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2009-01-05")))[0]?.carryProcessed).toBe(1);
+    const carried = await db.select().from(proposals).where(eq(proposals.weekId, "2009-01-12"));
+    expect(carried.map((row) => row.title).sort()).toEqual(["다른 동점", "표 많은 후보"]);
   });
 });
 

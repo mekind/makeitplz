@@ -1,5 +1,5 @@
 export const IMPOSSIBLE_REASONS = [
-  { id: "time", label: "⏱️ 4~6시간 초과" },
+  { id: "time", label: "⏱️ 축소해도 규모 초과" },
   { id: "paid", label: "💸 유료 API/인프라" },
   { id: "tech", label: "🔧 기술 제약" },
   { id: "policy", label: "🚫 중복/정책" },
@@ -86,6 +86,17 @@ export interface PendingTie {
   candidates: ProposalAdmin[];
 }
 
+/**
+ * 광장 빌드 바 상태. 공개 읽기만으로 계산하며 rollover를 돌리지 않습니다.
+ * - voting: 투표 중
+ * - pending_leader: 마감 후 단독 최다이나 아직 winner 미반영
+ * - winner: status=winner
+ * - shipped: 이번 주 1등이 이미 배포됨
+ * - tie: 동점 대기
+ * - no_winner: 전원 0표 등으로 1등 없음
+ */
+export type PlazaBuildPhase = "voting" | "pending_leader" | "winner" | "shipped" | "tie" | "no_winner";
+
 export interface HomeResponse {
   week: WeekView;
   submission: { weekId: string; label: string; queued: boolean };
@@ -94,6 +105,7 @@ export interface HomeResponse {
   settings: PublicSettings;
   /** 투표 마감 후 최다 득표 동점이라 운영자 선택을 기다리는 중. */
   pendingTie: boolean;
+  buildPhase: PlazaBuildPhase;
   turnstileSiteKey: string | null;
 }
 
