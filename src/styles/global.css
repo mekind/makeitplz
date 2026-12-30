@@ -378,9 +378,12 @@ svg { display: block; }
 }
 .feature-card strong {
   font-size: 18px;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
+  font-weight: 700;
   overflow-wrap: anywhere;
-  text-decoration: none;
+  text-decoration: none !important;
+  text-decoration-line: none !important;
+  border-bottom: 0;
 }
 .feature-card .ui-kicker { font-family: var(--mip-font); letter-spacing: -0.01em; }
 .runner {

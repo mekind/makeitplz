@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { isFeaturedLaunchCandidate, OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
+import { OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
 import { formatKstShort } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
+import { splitPlazaCandidates } from "@/lib/plazaList";
 import { useToast } from "@/lib/toast";
 import { getTurnstileToken } from "@/lib/turnstile";
 import { RulesBanner } from "@/components/RulesBanner";
@@ -106,14 +107,7 @@ export function Plaza() {
   const visible = active.filter((item) => (filter === "all" ? true : item.status === filter));
   const showExcluded = filter === "all" || filter === "impossible";
 
-  const { primary, moreSeeds } = useMemo(() => {
-    const seeds = visible.filter((item) => item.id.startsWith("seed-candidate-"));
-    const main = visible.filter((item) => !item.id.startsWith("seed-candidate-"));
-    const featured = seeds.filter((item) => isFeaturedLaunchCandidate(item.id));
-    const rest = seeds.filter((item) => !isFeaturedLaunchCandidate(item.id));
-    // Keep 인기순/최신순 after splitting seeds vs visitor proposals.
-    return { primary: sortProposals([...main, ...featured], sort), moreSeeds: rest };
-  }, [visible, sort]);
+  const { primary, moreSeeds } = useMemo(() => splitPlazaCandidates(visible), [visible]);
 
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
