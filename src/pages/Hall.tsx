@@ -30,9 +30,8 @@ export function Hall() {
     <div className="hall-layout">
       <div className="stack">
         <PageHeader
-          kicker="HALL OF FAME"
           title="명예의 전당"
-          lede="매주 일요일에 실제로 올라간 기능이에요. Week 0은 운영자가 넣은 런칭용 시드입니다."
+          lede="매주 일요일에 실제로 올라간 기능이에요. 0주차는 운영자가 넣은 런칭용 시드입니다."
         />
         {error ? (
           <ErrorState
@@ -48,7 +47,7 @@ export function Hall() {
                 {formatKst(entry.shippedAt)}
               </time>
               <article>
-                <p className="ui-kicker">{entry.weekLabel}</p>
+                <p className="ui-kicker">{entry.weekLabel.replace(/^(\d{4})\./, "").replace(/ 주$/, "주차")}</p>
                 <h2>{entry.title}</h2>
                 <p>{entry.detail}</p>
                 <p className="meta">

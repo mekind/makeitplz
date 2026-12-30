@@ -9,7 +9,7 @@ export default function PixelPetFeature() {
   const on = lab.pixelPet && !lab.safe;
 
   return (
-    <FeatureShell kicker="WEEK 0 · 장난감" title="픽셀 펫 스위치">
+    <FeatureShell kicker="0주차 장난감" title="픽셀 펫 스위치">
       <div className="pet-stage">
         <div className="stage-walker">
           <PetSprite />

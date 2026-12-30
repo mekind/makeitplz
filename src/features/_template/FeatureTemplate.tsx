@@ -9,7 +9,7 @@ import { Button, FeatureShell, Field } from "@/ui";
  */
 export default function FeatureTemplate() {
   return (
-    <FeatureShell kicker="WEEK N · 카테고리" title="기능 제목" description="한 줄 설명.">
+    <FeatureShell kicker="N주차 카테고리" title="기능 제목" description="한 줄 설명.">
       <Field label="입력" placeholder="예시 입력" />
       <Button variant="primary">실행</Button>
     </FeatureShell>

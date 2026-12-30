@@ -118,3 +118,10 @@ export function formatKst(iso: string | null | undefined): string {
   const parts = kstParts(new Date(iso));
   return `${parts.year}.${pad(parts.month)}.${pad(parts.day)}`;
 }
+
+/** 광장 목록용 짧은 날짜 (MM.DD). */
+export function formatKstShort(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const parts = kstParts(new Date(iso));
+  return `${pad(parts.month)}.${pad(parts.day)}`;
+}

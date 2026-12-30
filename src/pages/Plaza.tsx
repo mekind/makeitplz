@@ -1,21 +1,16 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import {
-  isFeaturedLaunchCandidate,
-  OPERATOR_EXAMPLE_LABEL,
-  OPERATOR_LABEL,
-  PLAZA_LEDE,
-} from "@shared/copy";
-import { formatKst } from "@shared/week";
+import { isFeaturedLaunchCandidate, OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
+import { formatKstShort } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
 import { useToast } from "@/lib/toast";
 import { getTurnstileToken } from "@/lib/turnstile";
-import { OperatorBadge } from "@/components/OperatorBadge";
 import { RulesBanner } from "@/components/RulesBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatusLine } from "@/components/StatusLine";
 import {
+  Badge,
   Board,
   BoardFoot,
   BoardHead,
@@ -116,8 +111,9 @@ export function Plaza() {
     const main = visible.filter((item) => !item.id.startsWith("seed-candidate-"));
     const featured = seeds.filter((item) => isFeaturedLaunchCandidate(item.id));
     const rest = seeds.filter((item) => !isFeaturedLaunchCandidate(item.id));
-    return { primary: [...main, ...featured], moreSeeds: rest };
-  }, [visible]);
+    // Keep 인기순/최신순 after splitting seeds vs visitor proposals.
+    return { primary: sortProposals([...main, ...featured], sort), moreSeeds: rest };
+  }, [visible, sort]);
 
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -135,15 +131,17 @@ export function Plaza() {
       setName("");
       setFormExtra(false);
       setMobileFormOpen(false);
-      toast(created.pending ? "검토 후 광장에 공개돼요." : created.queued ? "다음 주 광장에 올려 둘게요." : "광장에 올라갔어요.");
-      if (created.proposal?.id) {
+      const base = created.pending ? "검토 후 광장에 공개돼요." : created.queued ? "다음 주 광장에 올려 둘게요." : "광장에 올라갔어요.";
+      if (created.proposal?.id && !created.pending) {
         const url = `${window.location.origin}/p/${created.proposal.id}`;
         try {
           await navigator.clipboard.writeText(url);
-          toast("공유 링크를 복사했어요. 친구에게 보내 보세요.");
+          toast(`${base} 공유 링크도 복사했어요.`);
         } catch {
-          // clipboard may be blocked; toast already covered success
+          toast(base);
         }
+      } else {
+        toast(base);
       }
       await load();
     } catch (reason) {
@@ -280,9 +278,7 @@ export function Plaza() {
       <Button variant="primary" type="submit" disabled={home.settings.writesFrozen || pending}>
         {pending ? "올리는 중" : "이거 만들어주세요"}
       </Button>
-      {home.turnstileSiteKey ? (
-        <p className="turnstile-hint">제안·투표·신고 전에 사람 확인(Turnstile)이 잠깐 뜰 수 있어요. 막히면 새로고침 후 다시 시도해 주세요.</p>
-      ) : null}
+      {home.turnstileSiteKey ? <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p> : null}
       {home.settings.writesFrozen ? <p className="note">지금은 제안과 투표를 잠시 멈춰 두었어요.</p> : null}
       {!home.week.voteOpen && !home.settings.writesFrozen ? <p className="note">투표는 마감됐어요. 지금 남기면 다음 주 광장에 올라가요.</p> : null}
       {home.settings.requireApproval ? <p className="note">지금은 확인 후 공개돼요.</p> : null}
@@ -415,15 +411,9 @@ export function Plaza() {
                         <StatusBadge proposal={proposal} />
                       </div>
                       {proposal.detail ? <p className="ui-detail">{proposal.detail}</p> : null}
-                      <p className="ui-meta">
-                        {proposal.operatorMade ? (
-                          <>
-                            <OperatorBadge /> {OPERATOR_EXAMPLE_LABEL}
-                          </>
-                        ) : (
-                          <>제안 @{proposal.proposerName}</>
-                        )}
-                      </p>
+                      <div className="ui-meta">
+                        {proposal.operatorMade ? <Badge tone="operator">운영자 예시</Badge> : <span>@{proposal.proposerName}</span>}
+                      </div>
                       {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
                     </div>
                   </article>
@@ -438,7 +428,11 @@ export function Plaza() {
         <Panel>
           <form className="propose" onSubmit={(event) => void onSubmit(event)}>
             <h2>기능 제안하기</h2>
-            <p className="sub">한 줄이면 충분해요. 로그인 없이 바로 올라갑니다.</p>
+            <p className="sub">
+              {home.settings.requireApproval
+                ? "한 줄이면 충분해요. 확인 후 광장에 공개돼요."
+                : "한 줄이면 충분해요. 로그인 없이 바로 올라가요."}
+            </p>
             {formFields}
           </form>
         </Panel>
@@ -510,15 +504,9 @@ function ProposalCard({
           <StatusBadge proposal={proposal} lead={isLead} />
         </div>
         {proposal.detail ? <p className="ui-detail">{proposal.detail}</p> : null}
-        <p className="ui-meta">
-          {proposal.operatorMade ? (
-            <>
-              <OperatorBadge /> {OPERATOR_EXAMPLE_LABEL}
-            </>
-          ) : (
-            <>제안 @{proposal.proposerName || OPERATOR_LABEL}</>
-          )}
-          <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
+        <div className="ui-meta">
+          {proposal.operatorMade ? <Badge tone="operator">운영자 예시</Badge> : <span>@{proposal.proposerName || OPERATOR_LABEL}</span>}
+          <time dateTime={proposal.createdAt}>{formatKstShort(proposal.createdAt)}</time>
           {reporting ? (
             <span className="report-confirm">
               신고할까요?
@@ -538,7 +526,7 @@ function ProposalCard({
               ]}
             />
           )}
-        </p>
+        </div>
       </div>
       <button
         type="button"

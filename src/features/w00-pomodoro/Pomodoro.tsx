@@ -105,7 +105,7 @@ export default function Pomodoro() {
   }
 
   return (
-    <FeatureShell kicker="WEEK 0 · 유틸" title="포모도로 타이머" className={away ? "pomo is-away" : "pomo"}>
+    <FeatureShell kicker="0주차 유틸" title="포모도로 타이머" className={away ? "pomo is-away" : "pomo"}>
       <div className="pomo-face">
         <svg viewBox="0 0 220 220" className="pomo-ring" aria-hidden="true">
           <circle cx="110" cy="110" r={radius} className="track" />

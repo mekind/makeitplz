@@ -64,7 +64,7 @@ export default function Guestbook() {
 
   return (
     <FeatureShell
-      kicker="WEEK 0 · 커뮤니티"
+      kicker="0주차 커뮤니티"
       title="한 줄 방명록"
       description={`최근 ${Math.min(entries.length, 50)}줄 표시 · 최대 50줄까지 보여 줘요.`}
     >
@@ -88,7 +88,7 @@ export default function Guestbook() {
           {pending ? "남기는 중" : "남기기"}
         </Button>
       </form>
-      {siteKey ? <p className="turnstile-hint">남기기 전에 사람 확인(Turnstile)이 잠깐 뜰 수 있어요.</p> : null}
+      {siteKey ? <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p> : null}
       {requireApproval ? <p className="note">지금은 확인 후 공개돼요.</p> : null}
       {note ? <p className="note">{note}</p> : null}
       {error ? (

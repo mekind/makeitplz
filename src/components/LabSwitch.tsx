@@ -65,7 +65,6 @@ export function LabSwitch() {
       </button>
       {open ? (
         <div className="lab-drawer" id={panelId} role="dialog" aria-label="실험실 스위치">
-          <p className="ui-kicker">LAB</p>
           <h2>실험실 스위치</h2>
           {lab.safe ? <p className="note">클린 모드예요. 주소에서 safe=1 을 지우면 실험 효과가 다시 켜져요.</p> : null}
           <SwitchRow label="미드나잇 랩" description="어두운 실험실 배경" on={lab.appliedTheme === "dark"} disabled={lab.safe} onChange={(on) => lab.setTheme(on ? "dark" : "light")} />

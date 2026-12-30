@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
-import { formatKst } from "@shared/week";
 import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
 import { featureById, features, type FeatureModule } from "@/features/registry";
 import { OperatorBadge } from "@/components/OperatorBadge";
@@ -18,6 +17,10 @@ const FILTER_LABEL: Record<Filter, string> = {
   community: "커뮤니티",
   theme: "테마",
 };
+
+function weekMeta(week: number, category: FeatureModule["category"]): string {
+  return `${week}주차 ${CATEGORY_LABEL[category]}`;
+}
 
 export function Gallery() {
   const { featureId } = useParams();
@@ -36,7 +39,7 @@ export function Gallery() {
 
   return (
     <div className="stack">
-      <PageHeader kicker="MUSEUM" title="박물관" lede="일요일마다 쌓인 기능이에요. 고르면 바로 실행돼요." />
+      <PageHeader title="박물관" lede="일요일마다 쌓인 기능이에요. 고르면 바로 실행돼요." />
       <Tabs label="구역" className="gallery-tabs">
         {FILTERS.map((item) => (
           <Tab key={item} active={filter === item} onClick={() => setFilter(item)}>
@@ -53,9 +56,7 @@ export function Gallery() {
               className={feature.id === selected?.id ? "feature-card on" : "feature-card"}
               onClick={() => navigate(`/gallery/${feature.id}`)}
             >
-              <span className="ui-kicker">
-                WEEK {feature.week} · {CATEGORY_LABEL[feature.category]}
-              </span>
+              <span className="ui-kicker">{weekMeta(feature.week, feature.category)}</span>
               <strong>{feature.title}</strong>
               <span>{feature.blurb}</span>
               <span className="meta">
@@ -93,17 +94,6 @@ function FeatureRunner({ feature }: { feature: FeatureModule }) {
       <Suspense fallback={<p className="muted">기능을 불러오는 중…</p>}>
         <Loaded />
       </Suspense>
-      <p className="meta runner-credit">
-        {feature.operatorMade ? (
-          <>
-            <OperatorBadge /> Week {feature.week} · {formatKst(feature.shippedAt)}
-          </>
-        ) : (
-          <>
-            제안 @{feature.proposer} · Week {feature.week} · {formatKst(feature.shippedAt)}
-          </>
-        )}
-      </p>
     </FeatureErrorBoundary>
   );
 }

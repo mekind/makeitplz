@@ -169,9 +169,14 @@
   font-size: 12.5px;
   color: var(--mip-muted);
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.ui-meta > :not(.ui-overflow) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .ui-panel {
@@ -241,15 +246,29 @@
   color: var(--mip-ink);
 }
 
-.ui-overflow { position: relative; display: inline-flex; }
+.ui-overflow {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+}
 .ui-overflow-trigger {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   border: 0;
   background: transparent;
   color: var(--mip-muted);
+  width: var(--mip-touch);
+  height: var(--mip-touch);
   min-width: var(--mip-touch);
   min-height: var(--mip-touch);
-  padding: 4px;
-  margin: -4px 0;
+  padding: 0;
+  margin: 0;
   border-radius: var(--mip-radius-badge);
   display: inline-flex;
   align-items: center;
@@ -314,9 +333,9 @@
 }
 .ui-kicker {
   margin: 0;
-  font-family: var(--mip-mono);
-  font-size: var(--mip-text-xs);
-  letter-spacing: 0.08em;
+  font-size: var(--mip-text-sm);
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--mip-muted);
 }
 .ui-lede {
@@ -332,6 +351,7 @@
   font-size: 28px;
   letter-spacing: -0.04em;
   font-weight: 800;
+  text-decoration: none;
 }
 .ui-feature-body { display: grid; gap: 12px; }
 
