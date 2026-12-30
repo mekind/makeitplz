@@ -33,9 +33,9 @@ export function ReferralStats() {
   return (
     <section className="stack referral-stats">
       <h2>유입 채널</h2>
-      <p className="muted">런칭 링크 <span className="mono">?ref=</span> 방문 합계 · 채널·KST 일자만 저장 · 최근 14일</p>
+      <p className="muted">런칭 링크 방문 · 채널·날짜 합계만 저장 · 합계는 전체 · 최근 14일은 일별</p>
       {error ? (
-        <p className="muted" role="status">
+        <p className="form-error" role="alert">
           {error}
         </p>
       ) : null}

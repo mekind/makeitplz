@@ -128,8 +128,5 @@ export const referralVisits = sqliteTable(
     dayKst: text("day_kst").notNull(),
     visitCount: integer("visit_count").notNull().default(0),
   },
-  (table) => [
-    primaryKey({ columns: [table.channel, table.dayKst] }),
-    index("idx_referral_visits_day").on(table.dayKst),
-  ],
+  (table) => [primaryKey({ columns: [table.channel, table.dayKst] })],
 );

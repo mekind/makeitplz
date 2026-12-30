@@ -139,7 +139,7 @@ app.post("/api/ref", async (c) => {
     const body = await readJson(c).catch(() => ({} as Record<string, unknown>));
     const channel = parseReferralChannel(typeof body.ref === "string" ? body.ref : c.req.query("ref"));
     if (channel) {
-      await recordReferralVisit(c.env, channel, await ipHash(c));
+      await recordReferralVisit(c.env, channel);
     }
   } catch {
     // ignore — counting must not surface errors

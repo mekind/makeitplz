@@ -34,12 +34,13 @@ export interface ReferralDayCount {
 export interface ReferralChannelStats {
   id: ReferralChannelId;
   label: string;
+  /** Sum across every stored KST day (not just the compact window). */
   total: number;
   days: ReferralDayCount[];
 }
 
 export interface ReferralStatsResponse {
-  /** Inclusive KST calendar days shown (newest first). */
+  /** Compact recent KST days for the breakdown columns (newest first). */
   days: string[];
   channels: ReferralChannelStats[];
 }

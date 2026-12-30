@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { parseReferralChannel } from "../shared/referral";
 import app from "../worker/app";
 import { getDb } from "../worker/db/client";
 import { rateLimits, referralVisits } from "../worker/db/schema";
 import type { MakeItPlzEnv } from "../worker/env";
-import { kstCalendarDay } from "../worker/referral";
+import { kstCalendarDay, REFERRAL_DAY_CAP } from "../worker/referral";
 import { prepareDb } from "../worker/services";
 import { createD1 } from "./d1";
 
@@ -54,26 +54,23 @@ describe("parseReferralChannel", () => {
 });
 
 describe("POST /api/ref", () => {
-  it("counts known channels and ignores unknown tags", async () => {
+  it("counts known channels and ignores unknown tags without storing rate_limits", async () => {
     const today = kstCalendarDay();
     const counted = await call("/api/ref", {
       method: "POST",
       body: JSON.stringify({ ref: "x" }),
-      headers: { "CF-Connecting-IP": "198.51.100.10" },
     });
     expect(counted.status).toBe(204);
 
     const again = await call("/api/ref", {
       method: "POST",
       body: JSON.stringify({ ref: "x" }),
-      headers: { "CF-Connecting-IP": "198.51.100.11" },
     });
     expect(again.status).toBe(204);
 
     const ignored = await call("/api/ref", {
       method: "POST",
       body: JSON.stringify({ ref: "spam" }),
-      headers: { "CF-Connecting-IP": "198.51.100.12" },
     });
     expect(ignored.status).toBe(204);
 
@@ -84,6 +81,9 @@ describe("POST /api/ref", () => {
 
     const spam = await getDb(env.DB).select().from(referralVisits).where(eq(referralVisits.channel, "spam"));
     expect(spam).toHaveLength(0);
+
+    const rates = await getDb(env.DB).select().from(rateLimits);
+    expect(rates).toHaveLength(0);
   });
 
   it("skips counting when writes are frozen but still returns 204", async () => {
@@ -100,30 +100,29 @@ describe("POST /api/ref", () => {
     expect(rows).toHaveLength(0);
   });
 
-  it("soft-caps repeats from one IP without erroring", async () => {
-    for (let index = 0; index < 40; index += 1) {
-      const response = await call("/api/ref", {
-        method: "POST",
-        body: JSON.stringify({ ref: "th" }),
-        headers: { "CF-Connecting-IP": "203.0.113.50" },
-      });
-      expect(response.status).toBe(204);
-    }
-    const extra = await call("/api/ref", {
+  it("caps the counter at REFERRAL_DAY_CAP in the upsert", async () => {
+    const today = kstCalendarDay();
+    await getDb(env.DB).insert(referralVisits).values({
+      channel: "th",
+      dayKst: today,
+      visitCount: REFERRAL_DAY_CAP - 1,
+    });
+
+    const under = await call("/api/ref", {
       method: "POST",
       body: JSON.stringify({ ref: "th" }),
-      headers: { "CF-Connecting-IP": "203.0.113.50" },
     });
-    expect(extra.status).toBe(204);
+    expect(under.status).toBe(204);
+    let rows = await getDb(env.DB).select().from(referralVisits).where(eq(referralVisits.channel, "th"));
+    expect(rows[0]?.visitCount).toBe(REFERRAL_DAY_CAP);
 
-    const rows = await getDb(env.DB).select().from(referralVisits).where(eq(referralVisits.channel, "th"));
-    expect(rows[0]?.visitCount).toBe(40);
-
-    const rateRows = await getDb(env.DB)
-      .select()
-      .from(rateLimits)
-      .where(and(eq(rateLimits.action, "ref")));
-    expect(rateRows).toHaveLength(40);
+    const over = await call("/api/ref", {
+      method: "POST",
+      body: JSON.stringify({ ref: "th" }),
+    });
+    expect(over.status).toBe(204);
+    rows = await getDb(env.DB).select().from(referralVisits).where(eq(referralVisits.channel, "th"));
+    expect(rows[0]?.visitCount).toBe(REFERRAL_DAY_CAP);
   });
 
   it("returns 204 when the referral table is missing", async () => {
@@ -137,9 +136,15 @@ describe("POST /api/ref", () => {
 });
 
 describe("GET /api/admin/referrals", () => {
-  it("returns channel totals without changing overview shape", async () => {
-    await call("/api/ref", { method: "POST", body: JSON.stringify({ ref: "cl" }) });
-    await call("/api/ref", { method: "POST", body: JSON.stringify({ ref: "dc" }), headers: { "CF-Connecting-IP": "198.51.100.99" } });
+  it("sums every stored day while keeping a compact daily window", async () => {
+    const today = kstCalendarDay();
+    await getDb(env.DB)
+      .insert(referralVisits)
+      .values([
+        { channel: "gn", dayKst: "2026-01-04", visitCount: 10 },
+        { channel: "gn", dayKst: today, visitCount: 2 },
+        { channel: "cl", dayKst: today, visitCount: 1 },
+      ]);
 
     const overview = await call("/api/admin/overview");
     expect(overview.status).toBe(200);
@@ -154,18 +159,26 @@ describe("GET /api/admin/referrals", () => {
 
     const stats = await call("/api/admin/referrals");
     expect(stats.status).toBe(200);
-    const channels = stats.json?.channels as { id: string; total: number }[];
+    const days = stats.json?.days as string[];
+    expect(days).toHaveLength(14);
+    expect(days[0]).toBe(today);
+
+    const channels = stats.json?.channels as {
+      id: string;
+      total: number;
+      days: { day: string; count: number }[];
+    }[];
     expect(channels.map((item) => item.id)).toEqual(["x", "th", "dq", "dc", "cl", "gn"]);
+    expect(channels.find((item) => item.id === "gn")?.total).toBe(12);
     expect(channels.find((item) => item.id === "cl")?.total).toBe(1);
-    expect(channels.find((item) => item.id === "dc")?.total).toBe(1);
     expect(channels.find((item) => item.id === "x")?.total).toBe(0);
+    expect(channels.find((item) => item.id === "gn")?.days.find((entry) => entry.day === today)?.count).toBe(2);
   });
 
-  it("still loads empty stats when the table is missing", async () => {
+  it("returns an error when the table is missing instead of zeros", async () => {
     sqlite.exec("DROP TABLE referral_visits");
     const stats = await call("/api/admin/referrals");
-    expect(stats.status).toBe(200);
-    const channels = stats.json?.channels as { total: number }[];
-    expect(channels.every((item) => item.total === 0)).toBe(true);
+    expect(stats.status).toBe(503);
+    expect(stats.json?.code).toBe("referral_unavailable");
   });
 });
