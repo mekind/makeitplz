@@ -225,9 +225,7 @@ svg { display: block; }
   font-style: normal;
   color: var(--mip-accent-ink);
 }
-.m-only { display: none; }
 @media (max-width: 899px) {
-  .m-only { display: inline; }
   .plaza-hero { gap: 8px; }
   .hero-title { font-size: 26px; line-height: 1.2; }
   .plaza-hero .ui-lede {

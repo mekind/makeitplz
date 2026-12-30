@@ -349,7 +349,7 @@ export function Plaza() {
       <section className="plaza-hero">
         <StatusLine week={home.week} buildPhase={home.buildPhase} />
         <h1 className="hero-title">
-          <span className="hero-title-line">{PLAZA_HEADLINE_LINE1}</span>
+          <span className="hero-title-line">{PLAZA_HEADLINE_LINE1}</span>{" "}
           <em className="hero-title-line">{PLAZA_HEADLINE_LINE2}</em>
         </h1>
         <p className="ui-lede">{PLAZA_LEDE}</p>

@@ -22,8 +22,8 @@ describe("operator origin and share copy", () => {
   });
 
   it("uses operator example share wording only for operatorMade", () => {
-    expect(shareDescription("운영자", true)).toBe("운영자가 올린 예시 후보예요. 일은 내 봇들이 해줍니다");
-    expect(shareDescription("운영자", false)).toBe("운영자 님이 만들어달라고 했어요. 일은 내 봇들이 해줍니다");
+    expect(shareDescription("운영자", true)).toBe("운영자가 올린 예시 후보예요. 1등이 되면 AI 봇 팀이 만들어요.");
+    expect(shareDescription("운영자", false)).toBe("운영자 님이 만들어달라고 했어요. 1등이 되면 AI 봇 팀이 만들어요.");
     expect(shareDescription("방문객", false)).toContain("방문객 님이 만들어달라고 했어요.");
   });
 });
