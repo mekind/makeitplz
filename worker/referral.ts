@@ -62,9 +62,9 @@ export async function recordReferralVisit(
       .values({ channel, dayKst, visitCount: 1 })
       .onConflictDoUpdate({
         target: [referralVisits.channel, referralVisits.dayKst],
-        set: {
-          visitCount: sql`CASE WHEN ${referralVisits.visitCount} < ${REFERRAL_DAY_CAP} THEN ${referralVisits.visitCount} + 1 ELSE ${referralVisits.visitCount} END`,
-        },
+        set: { visitCount: sql`${referralVisits.visitCount} + 1` },
+        // Skip the update (no write) once the channel-day counter is already at the cap.
+        setWhere: sql`${referralVisits.visitCount} < ${REFERRAL_DAY_CAP}`,
       });
     return "counted";
   } catch {

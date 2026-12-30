@@ -235,6 +235,7 @@ app.get("/api/admin/referrals", async (c) => {
   return c.json(await listReferralStats(c.env));
 });
 
+/** Admin load() calls this on every /admin open. Tie weeks stay unprocessed (no auto-winner). */
 app.post("/api/admin/rollover", async (c) => {
   await prepareDb(c.env);
   await withStep("audit_rollover", () => auditRollover(c.env));
@@ -273,7 +274,8 @@ app.post("/api/admin/proposals/:id/restore", async (c) => {
 });
 
 app.post("/api/admin/proposals/:id/approve", async (c) => {
-  return c.json({ proposal: await approveProposal(c.env, c.req.param("id")) });
+  const result = await approveProposal(c.env, c.req.param("id"));
+  return c.json(result);
 });
 
 app.post("/api/admin/proposals/:id/reject", async (c) => {

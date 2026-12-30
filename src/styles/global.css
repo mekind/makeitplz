@@ -454,6 +454,20 @@ html[data-input-focus="1"] .pixel-roam {
 .referral-table th:first-child, .referral-table td:first-child, .referral-table tbody th { text-align: left; font-weight: 700; }
 .referral-table thead th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .referral-table tbody tr:last-child th, .referral-table tbody tr:last-child td { border-bottom: 0; }
+.tie-queue { gap: 12px; }
+.tie-banner {
+  background: color-mix(in srgb, var(--orange) 28%, var(--surface));
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--orange) 40%, var(--border));
+}
+.tie-week {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+}
 
 .lab-dock { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: grid; justify-items: end; gap: 10px; }
 .lab-fab {

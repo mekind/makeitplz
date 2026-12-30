@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { isFeaturedLaunchCandidate, isOperatorProposalId, OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
+import {
+  isFeaturedLaunchCandidate,
+  OPERATOR_EXAMPLE_LABEL,
+  OPERATOR_LABEL,
+  PLAZA_LEDE,
+} from "@shared/copy";
 import { formatKst } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
@@ -100,11 +105,13 @@ export function Plaza() {
   const showExcluded = filter === "all" || filter === "impossible";
 
   const { primary, moreSeeds } = useMemo(() => {
+    // Only original seed-candidate-* ids fold under "더 보기".
+    // Carried operator copies get new UUIDs and stay in the main list (with operatorMade badge).
     const seeds = visible.filter((item) => item.id.startsWith("seed-candidate-"));
-    const visitors = visible.filter((item) => !item.id.startsWith("seed-candidate-"));
+    const main = visible.filter((item) => !item.id.startsWith("seed-candidate-"));
     const featured = seeds.filter((item) => isFeaturedLaunchCandidate(item.id));
     const rest = seeds.filter((item) => !isFeaturedLaunchCandidate(item.id));
-    return { primary: [...visitors, ...featured], moreSeeds: rest };
+    return { primary: [...main, ...featured], moreSeeds: rest };
   }, [visible]);
 
   async function onSubmit(event: FormEvent): Promise<void> {
@@ -226,13 +233,22 @@ export function Plaza() {
 
   const votingOpen = active.filter((item) => item.status === "voting");
   const hasAnyVotes = votingOpen.some((item) => item.voteCount > 0);
-  const leader = sort === "votes" && hasAnyVotes ? votingOpen.find((item) => item.voteCount > 0) : undefined;
-  const confirmedWinner = active.find((item) => item.status === "winner");
-  const phaseCopy = home.week.voteOpen
-    ? "이번 주 빌드 · 투표 진행 중"
-    : confirmedWinner
-      ? "이번 주 빌드 · 1등 확정, 일요일 배포"
-      : "이번 주 빌드 · 유효 표가 없어 1등을 정하지 않았어요";
+  const leader =
+    home.week.voteOpen && !home.pendingTie && sort === "votes" && hasAnyVotes
+      ? votingOpen.find((item) => item.voteCount > 0)
+      : undefined;
+  const phaseCopy =
+    home.buildPhase === "voting"
+      ? "이번 주 빌드 · 투표 진행 중"
+      : home.buildPhase === "tie"
+        ? "이번 주 빌드 · 동점, 운영자 선택 대기"
+        : home.buildPhase === "pending_leader"
+          ? "이번 주 빌드 · 투표 마감, 1등 반영 전"
+          : home.buildPhase === "winner"
+            ? "이번 주 빌드 · 1등 확정, 일요일 배포"
+            : home.buildPhase === "shipped"
+              ? "이번 주 빌드 · 1등 배포 완료"
+              : "이번 주 빌드 · 유효 표가 없어 1등을 정하지 않았어요";
 
   return (
     <div className="stack plaza">
@@ -401,9 +417,9 @@ export function Plaza() {
                   </div>
                   {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
                   <p className="meta">
-                    {isOperatorProposalId(proposal.id) ? (
+                    {proposal.operatorMade ? (
                       <>
-                        <OperatorBadge /> 런칭용 예시
+                        <OperatorBadge /> {OPERATOR_EXAMPLE_LABEL}
                       </>
                     ) : (
                       <>제안 @{proposal.proposerName}</>
@@ -448,7 +464,6 @@ function ProposalCard({
   onCancelReport: () => void;
 }) {
   const canVote = voteOpen && proposal.status === "voting";
-  const operator = isOperatorProposalId(proposal.id);
   return (
     <article id={`proposal-${proposal.id}`} className={highlight ? "proposal highlight" : "proposal"}>
       <div className="proposal-rank mono">{String(rank).padStart(2, "0")}</div>
@@ -459,9 +474,9 @@ function ProposalCard({
         </div>
         {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
         <p className="meta">
-          {operator ? (
+          {proposal.operatorMade ? (
             <>
-              <OperatorBadge /> 런칭용 예시 · <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
+              <OperatorBadge /> {OPERATOR_EXAMPLE_LABEL} · <time dateTime={proposal.createdAt}>{formatKst(proposal.createdAt)}</time>
             </>
           ) : (
             <>

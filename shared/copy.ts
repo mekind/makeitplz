@@ -21,9 +21,37 @@ export type ContactConfig = typeof CONTACT;
 
 export const OPERATOR_LABEL = "운영자";
 
-/** 시드·런칭 후보 id 접두사. UI 배지와 표시용. */
+/** 광장·공유 페이지에서 운영자 예시 후보에 쓰는 짧은 라벨. */
+export const OPERATOR_EXAMPLE_LABEL = "예시 후보";
+
+/** 시드·런칭 후보 id 접두사. 방문자가 닉네임에 '운영자'를 넣어도 해당되지 않습니다. */
 export function isOperatorProposalId(id: string): boolean {
   return id.startsWith("seed-");
+}
+
+/**
+ * id 또는 sourceProposalId 체인에 시드 조상이 있으면 운영자 예시.
+ * lookup은 누락 시 undefined를 돌려야 합니다 (체인 끝).
+ */
+export function isOperatorOrigin(
+  row: { id: string; sourceProposalId?: string | null },
+  lookup: (id: string) => { id: string; sourceProposalId?: string | null } | undefined = () => undefined,
+): boolean {
+  let current: { id: string; sourceProposalId?: string | null } | undefined = row;
+  const seen = new Set<string>();
+  while (current) {
+    if (isOperatorProposalId(current.id)) return true;
+    const parentId = current.sourceProposalId;
+    if (!parentId || seen.has(current.id)) return false;
+    seen.add(current.id);
+    current = lookup(parentId);
+  }
+  return false;
+}
+
+export function shareDescription(proposerName: string, operatorMade: boolean): string {
+  if (operatorMade) return "운영자가 올린 예시 후보예요. 말만 해요. 일요일에 만들어요.";
+  return `${proposerName} 님이 만들어달라고 했어요. 말만 해요. 일요일에 만들어요.`;
 }
 
 /**
@@ -44,11 +72,14 @@ export function isFeaturedLaunchCandidate(id: string): boolean {
 /** 제안 폼 옆 운영 규칙. 짧게 유지하고, 모바일에서는 RulesBanner가 접습니다. */
 export const PLAZA_RULES = {
   title: "이번 시즌 운영 안내",
-  summary: "4주 시험 운영 · 투표는 참고 신호 · 구현이 안 되면 축소·차순위·휴재",
+  summary: "4주 시험 운영(1/4~1/31) · 큰 기능은 축소 구현 · 쉬는 주는 월 1회까지",
   bullets: [
-    "1등 제안을 그대로 만들기 어려우면 축소판을 올리거나, 차순위를 만들거나, 그 주는 쉽니다. 이유는 공개해요.",
-    "투표는 가볍게 열려 있어서 조작될 수 있어요. 참고 신호이지, 반드시 그대로 만들겠다는 약속은 아니에요.",
-    "지금은 4주 시험 운영이에요. 데이터를 지우지 않은 채, 4주 뒤에 계속·격주·종료를 정합니다.",
+    "4주 시험 운영 기간은 2027-01-04(월)~01-31(일)입니다.",
+    "축소 구현: 1등 기능을 주말 4~6시간 안에 그대로 만들기 어려우면 범위를 줄여 구현합니다.",
+    "차순위: 축소해도 구현할 수 없으면 사유를 공개하고 다음 순위 기능을 구현합니다.",
+    "스킵 주: 쉬는 주는 월 1회까지 미리 공지합니다. 미완료 기능은 다음 주에 우선 처리하고, 당일 지연되면 X/Threads에 알립니다.",
+    "동점·0표: 최다 득표가 동점이면 운영자가 동점 후보 중에서 고르고, 모두 0표면 그 주는 1등을 정하지 않습니다.",
+    "4주가 끝나면 기존 기능과 데이터는 유지한 채 계속 운영, 격주 운영, 종료 중 하나를 정합니다.",
   ],
 } as const;
 
