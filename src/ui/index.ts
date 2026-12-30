@@ -3,7 +3,7 @@ export { Board, BoardFoot, BoardHead, BoardRow } from "./Board";
 export { Button } from "./Button";
 export { FeatureShell } from "./FeatureShell";
 export { Field } from "./Field";
-export { IconArrowUp, IconChevronDown, IconMore, IconPlus, IconSliders } from "./icons";
+export { IconArrowUp, IconCheck, IconChevronDown, IconMore, IconPlus, IconSliders } from "./icons";
 export { OverflowMenu, type OverflowAction } from "./OverflowMenu";
 export { PageHeader } from "./PageHeader";
 export { Panel } from "./Panel";

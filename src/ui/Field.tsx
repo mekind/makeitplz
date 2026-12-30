@@ -1,16 +1,15 @@
-import type { InputHTMLAttributes, ReactNode } from "react";
+import { forwardRef, type InputHTMLAttributes, type ReactNode } from "react";
 
-export function Field({
-  label,
-  className = "",
-  ...props
-}: InputHTMLAttributes<HTMLInputElement> & {
-  label?: ReactNode;
-}) {
+export const Field = forwardRef<
+  HTMLInputElement,
+  InputHTMLAttributes<HTMLInputElement> & {
+    label?: ReactNode;
+  }
+>(function Field({ label, className = "", ...props }, ref) {
   return (
     <label className={["ui-field", className].filter(Boolean).join(" ")}>
       {label ? <span className="sr-only">{label}</span> : null}
-      <input className="ui-input" {...props} />
+      <input ref={ref} className="ui-input" {...props} />
     </label>
   );
-}
+});

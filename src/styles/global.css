@@ -427,7 +427,11 @@ svg { display: block; }
 }
 .pomo-readout strong { font-size: clamp(48px, 8vw, 64px); letter-spacing: -0.06em; }
 .pomo-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.runner-credit { display: none; }
+.runner-credit {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: var(--mip-muted);
+}
 .pomo-done { margin-top: 10px; font-weight: 800; color: var(--mip-accent-ink); }
 .pet-stage {
   height: 120px;
@@ -442,6 +446,18 @@ svg { display: block; }
 .guest-form .ui-field { flex: 1; min-width: 140px; }
 .guest-form input { min-width: 0; width: 100%; }
 .plaza-rules-mobile { display: none; }
+.plaza-notices { display: grid; gap: 8px; }
+.plaza-notices-mobile { display: none; }
+.pending-share-notice {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--mip-line);
+  border-radius: var(--mip-radius-control);
+  background: var(--mip-surface-muted);
+}
+.pending-share-notice p { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--mip-ink-2); }
+.plaza-notice { margin: 0; }
 .guest-list { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
 .guest-list li {
   display: flex;
@@ -577,9 +593,9 @@ svg { display: block; }
   flex: none;
 }
 .lab-trigger.is-on {
-  border-color: color-mix(in srgb, var(--mip-lead) 55%, var(--mip-line));
-  background: color-mix(in srgb, var(--mip-lead) 28%, var(--mip-surface));
-  color: var(--mip-ink);
+  border-color: transparent;
+  background: #C6F432;
+  color: #17151f;
 }
 .lab-drawer {
   position: absolute;
@@ -699,10 +715,29 @@ html[data-input-focus="1"] .pixel-roam {
   .site-nav a.active::after { left: 8px; right: 8px; }
   .plaza-side-desktop { display: none; }
   .plaza-rules-mobile { display: block; }
+  .plaza-notices-mobile { display: grid; }
   .hall-layout, .admin-switches, .impossible-form { grid-template-columns: 1fr; }
   .timeline li { grid-template-columns: 1fr; }
   .site-footer { flex-direction: column; align-items: start; }
-  .rules-summary { display: none; }
+  .plaza-rules-mobile .rules-banner summary {
+    display: grid;
+    gap: 2px;
+  }
+  .plaza-rules-mobile .rules-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--mip-muted);
+  }
+  .plaza-rules-mobile .rules-summary {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    color: var(--mip-ink-2);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
   .guest-form { flex-direction: column; }
   .guest-form .btn, .guest-form .ui-btn { width: 100%; }
   .gallery-tabs { padding: 0; }

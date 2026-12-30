@@ -46,8 +46,15 @@
 }
 .ui-btn--vote .ui-vote-icon { color: var(--mip-accent); }
 .ui-btn--vote.is-on {
-  border-color: var(--mip-accent);
+  border-color: var(--mip-accent-ink);
+  border-width: 2px;
   background: var(--mip-accent-soft);
+  color: var(--mip-accent-ink);
+}
+.ui-btn--vote.is-on .ui-vote-icon { color: var(--mip-accent-ink); }
+.ui-btn--vote.is-on .ui-vote-n {
+  border-left-color: color-mix(in srgb, var(--mip-accent-ink) 35%, var(--mip-line));
+  color: var(--mip-accent-ink);
 }
 
 .ui-field { display: block; width: 100%; }
@@ -85,7 +92,8 @@
   background: var(--mip-surface);
   border: 1px solid var(--mip-line);
   border-radius: var(--mip-radius-board);
-  overflow: hidden;
+  /* visible so overflow menus on the last row are not clipped */
+  overflow: visible;
 }
 .ui-board-head {
   display: flex;
@@ -169,14 +177,29 @@
   font-size: 12.5px;
   color: var(--mip-muted);
   display: flex;
-  gap: 6px;
+  gap: 6px 8px;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-width: 0;
 }
-.ui-meta > :not(.ui-overflow) {
+.ui-meta-who {
+  min-width: 0;
+  max-width: 11.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-meta > time {
   flex: none;
   white-space: nowrap;
+}
+.ui-meta > .ui-overflow {
+  margin-left: auto;
+}
+.ui-meta > .report-confirm {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .ui-panel {
@@ -278,7 +301,7 @@
   position: absolute;
   right: 0;
   top: calc(100% + 4px);
-  z-index: 20;
+  z-index: 40;
   min-width: 140px;
   background: var(--mip-surface);
   border: 1px solid var(--mip-line);

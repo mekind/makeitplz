@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
 import { formatKstShort } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
-import { splitPlazaCandidates } from "@/lib/plazaList";
+import { leadingVoteIds, splitPlazaCandidates } from "@/lib/plazaList";
 import { useToast } from "@/lib/toast";
 import { getTurnstileToken } from "@/lib/turnstile";
 import { RulesBanner } from "@/components/RulesBanner";
@@ -21,6 +21,7 @@ import {
   ErrorState,
   Field,
   IconArrowUp,
+  IconCheck,
   IconChevronDown,
   LoadingState,
   OverflowMenu,
@@ -65,6 +66,8 @@ export function Plaza() {
   const [pending, setPending] = useState(false);
   const [reporting, setReporting] = useState<string | null>(null);
   const [seedsOpen, setSeedsOpen] = useState(false);
+  const [pendingShareNotice, setPendingShareNotice] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const highlight = new URLSearchParams(window.location.search).get("highlight");
 
   async function load(): Promise<void> {
@@ -93,21 +96,32 @@ export function Plaza() {
     return () => window.clearTimeout(id);
   }, [home]);
 
-  useEffect(() => {
-    if (!highlight || !home) return;
-    const node = document.getElementById(`proposal-${highlight}`);
-    node?.scrollIntoView({
-      block: "center",
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-    });
-  }, [highlight, home]);
-
   const active = useMemo(() => sortProposals(home?.proposals ?? [], sort), [home, sort]);
   const excluded = home?.excluded ?? [];
   const visible = active.filter((item) => (filter === "all" ? true : item.status === filter));
   const showExcluded = filter === "all" || filter === "impossible";
 
-  const { primary, moreSeeds } = useMemo(() => splitPlazaCandidates(visible), [visible]);
+  const { primary, moreSeeds } = useMemo(() => splitPlazaCandidates(visible, sort), [visible, sort]);
+
+  useEffect(() => {
+    if (!highlight || !home) return;
+    if (moreSeeds.some((item) => item.id === highlight)) setSeedsOpen(true);
+  }, [highlight, home, moreSeeds]);
+
+  useEffect(() => {
+    if (!highlight || !home) return;
+    const node = document.getElementById(`proposal-${highlight}`);
+    if (!node) return;
+    node.scrollIntoView({
+      block: "center",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }, [highlight, home, seedsOpen, primary, moreSeeds]);
+
+  useEffect(() => {
+    if (!mobileFormOpen) return;
+    titleInputRef.current?.focus();
+  }, [mobileFormOpen]);
 
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -125,17 +139,22 @@ export function Plaza() {
       setName("");
       setFormExtra(false);
       setMobileFormOpen(false);
-      const base = created.pending ? "검토 후 광장에 공개돼요." : created.queued ? "다음 주 광장에 올려 둘게요." : "광장에 올라갔어요.";
-      if (created.proposal?.id && !created.pending) {
-        const url = `${window.location.origin}/p/${created.proposal.id}`;
-        try {
-          await navigator.clipboard.writeText(url);
-          toast(`${base} 공유 링크도 복사했어요.`);
-        } catch {
+      if (created.pending) {
+        setPendingShareNotice(true);
+      } else {
+        setPendingShareNotice(false);
+        const base = created.queued ? "다음 주 광장에 올려 둘게요." : "광장에 올라갔어요.";
+        if (created.proposal?.id) {
+          const url = `${window.location.origin}/p/${created.proposal.id}`;
+          try {
+            await navigator.clipboard.writeText(url);
+            toast(`${base} 공유 링크도 복사했어요.`);
+          } catch {
+            toast(base);
+          }
+        } else {
           toast(base);
         }
-      } else {
-        toast(base);
       }
       await load();
     } catch (reason) {
@@ -201,6 +220,16 @@ export function Plaza() {
     }
   }
 
+  async function onShareSite(): Promise<void> {
+    const url = window.location.origin;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("사이트 링크를 복사했어요.");
+    } catch {
+      toast(url);
+    }
+  }
+
   async function onReport(id: string): Promise<void> {
     if (!home) return;
     setReporting(null);
@@ -225,18 +254,43 @@ export function Plaza() {
     return <LoadingState rows={3} />;
   }
 
+  const data = home;
   const votingOpen = active.filter((item) => item.status === "voting");
-  const hasAnyVotes = votingOpen.some((item) => item.voteCount > 0);
-  const leader =
-    home.week.voteOpen && !home.pendingTie && sort === "votes" && hasAnyVotes
-      ? votingOpen.find((item) => item.voteCount > 0)
-      : undefined;
+  const leaders = sort === "votes" ? leadingVoteIds(votingOpen) : new Set<string>();
+  const leadTied = leaders.size > 1;
+  const showLead = (filter === "all" || filter === "voting") && sort === "votes";
   const scheduleNow =
-    home.buildPhase === "voting" ? "week" : home.buildPhase === "shipped" ? "ship" : home.week.voteOpen ? "week" : "deadline";
+    data.buildPhase === "voting" ? "week" : data.buildPhase === "shipped" ? "ship" : data.week.voteOpen ? "week" : "deadline";
 
-  const formFields = (
+  function freezeNotes() {
+    return (
+      <>
+        {data.settings.writesFrozen ? (
+          <p className="note plaza-notice">지금은 제안과 투표를 잠시 멈춰 두었어요.</p>
+        ) : null}
+        {!data.week.voteOpen && !data.settings.writesFrozen ? (
+          <p className="note plaza-notice">투표는 마감됐어요. 지금 남기면 다음 주 광장에 올라가요.</p>
+        ) : null}
+      </>
+    );
+  }
+
+  function pendingBlock() {
+    if (!pendingShareNotice) return null;
+    return (
+      <div className="pending-share-notice" role="status">
+        <p>검토 후 광장에 공개돼요. 승인되면 제안 링크를 공유할 수 있어요.</p>
+        <Button variant="ghost" type="button" onClick={() => void onShareSite()}>
+          사이트 링크 공유
+        </Button>
+      </div>
+    );
+  }
+
+  const formFields = (titleRef?: Ref<HTMLInputElement>) => (
     <>
       <Field
+        ref={titleRef}
         label="제안"
         value={title}
         onChange={(event) => setTitle(event.target.value)}
@@ -273,9 +327,6 @@ export function Plaza() {
         {pending ? "올리는 중" : "이거 만들어주세요"}
       </Button>
       {home.turnstileSiteKey ? <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p> : null}
-      {home.settings.writesFrozen ? <p className="note">지금은 제안과 투표를 잠시 멈춰 두었어요.</p> : null}
-      {!home.week.voteOpen && !home.settings.writesFrozen ? <p className="note">투표는 마감됐어요. 지금 남기면 다음 주 광장에 올라가요.</p> : null}
-      {home.settings.requireApproval ? <p className="note">지금은 확인 후 공개돼요.</p> : null}
       {formError ? (
         <p className="form-error" role="alert">
           {formError}
@@ -283,6 +334,15 @@ export function Plaza() {
       ) : null}
     </>
   );
+
+  const entryCopy = !home.week.voteOpen && !home.settings.writesFrozen
+    ? "투표는 마감됐어요. 남기면 다음 주 광장에 올라가요."
+    : "이번 주에 뭐가 있으면 좋겠어요?";
+  const entryCta = home.settings.writesFrozen
+    ? "안내 보기"
+    : !home.week.voteOpen
+      ? "다음 주에 남기기"
+      : "제안하기";
 
   return (
     <div className="plaza-layout">
@@ -295,19 +355,32 @@ export function Plaza() {
         <p className="ui-lede">{PLAZA_LEDE}</p>
       </section>
 
+      <div className="plaza-rules-mobile">
+        <RulesBanner />
+      </div>
+
+      {(home.settings.writesFrozen || (!home.week.voteOpen && !home.settings.writesFrozen)) && (
+        <div className="plaza-notices plaza-notices-mobile" aria-live="polite">
+          {freezeNotes()}
+        </div>
+      )}
+
+      {pendingShareNotice ? <div className="plaza-notices plaza-notices-mobile">{pendingBlock()}</div> : null}
+
       <Board aria-label="이번 주 후보" id="candidates">
         <div className="propose-mobile-slot">
           {mobileFormOpen ? (
             <form className="propose-mobile" onSubmit={(event) => void onSubmit(event)}>
-              {formFields}
+              {formFields(titleInputRef)}
+              {home.settings.requireApproval ? <p className="note">지금은 확인 후 공개돼요.</p> : null}
               <button type="button" className="ui-btn ui-btn--soft" onClick={() => setMobileFormOpen(false)}>
                 접기
               </button>
             </form>
           ) : (
             <button type="button" className="propose-entry" onClick={() => setMobileFormOpen(true)}>
-              이번 주에 뭐가 있으면 좋겠어요?
-              <span className="cta">제안하기</span>
+              {entryCopy}
+              <span className="cta">{entryCta}</span>
             </button>
           )}
         </div>
@@ -342,10 +415,12 @@ export function Plaza() {
                 key={proposal.id}
                 proposal={proposal}
                 rank={index + 1}
+                showRank={sort === "votes"}
                 voted={votes.has(proposal.id)}
-                lead={leader?.id === proposal.id && (filter === "all" || filter === "voting")}
+                lead={showLead && leaders.has(proposal.id)}
+                tied={leadTied}
                 highlight={highlight === proposal.id}
-                voteOpen={home.week.voteOpen}
+                voteOpen={home.week.voteOpen && !home.settings.writesFrozen}
                 reporting={reporting === proposal.id}
                 onVote={() => void onVote(proposal)}
                 onShare={() => void onShare(proposal.id)}
@@ -370,10 +445,12 @@ export function Plaza() {
                     key={proposal.id}
                     proposal={proposal}
                     rank={primary.length + index + 1}
+                    showRank={sort === "votes"}
                     voted={votes.has(proposal.id)}
-                    lead={leader?.id === proposal.id && (filter === "all" || filter === "voting")}
+                    lead={showLead && leaders.has(proposal.id)}
+                    tied={leadTied}
                     highlight={highlight === proposal.id}
-                    voteOpen={home.week.voteOpen}
+                    voteOpen={home.week.voteOpen && !home.settings.writesFrozen}
                     reporting={reporting === proposal.id}
                     onVote={() => void onVote(proposal)}
                     onShare={() => void onShare(proposal.id)}
@@ -406,7 +483,7 @@ export function Plaza() {
                       </div>
                       {proposal.detail ? <p className="ui-detail">{proposal.detail}</p> : null}
                       <div className="ui-meta">
-                        {proposal.operatorMade ? <Badge tone="operator">운영자 예시</Badge> : <span>@{proposal.proposerName}</span>}
+                        {proposal.operatorMade ? <Badge tone="operator">운영자 예시</Badge> : <span className="ui-meta-who">@{proposal.proposerName}</span>}
                       </div>
                       {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
                     </div>
@@ -427,7 +504,13 @@ export function Plaza() {
                 ? "한 줄이면 충분해요. 확인 후 광장에 공개돼요."
                 : "한 줄이면 충분해요. 로그인 없이 바로 올라가요."}
             </p>
-            {formFields}
+            {(home.settings.writesFrozen || (!home.week.voteOpen && !home.settings.writesFrozen)) && (
+              <div className="plaza-notices" aria-live="polite">
+                {freezeNotes()}
+              </div>
+            )}
+            {pendingBlock()}
+            {formFields()}
           </form>
         </Panel>
 
@@ -440,7 +523,7 @@ export function Plaza() {
             </li>
             <li className={scheduleNow === "deadline" ? "is-now" : undefined}>
               <b>금 23:59</b>
-              <span>투표 마감, 1등 확정</span>
+              <span>투표 마감</span>
             </li>
             <li className={scheduleNow === "ship" ? "is-now" : undefined}>
               <b>일 21:00</b>
@@ -451,10 +534,6 @@ export function Plaza() {
 
         <RulesBanner />
       </aside>
-
-      <div className="plaza-rules-mobile">
-        <RulesBanner />
-      </div>
     </div>
   );
 }
@@ -462,8 +541,10 @@ export function Plaza() {
 function ProposalCard({
   proposal,
   rank,
+  showRank,
   voted,
   lead,
+  tied,
   highlight,
   voteOpen,
   reporting,
@@ -475,8 +556,10 @@ function ProposalCard({
 }: {
   proposal: ProposalView;
   rank: number;
+  showRank: boolean;
   voted: boolean;
   lead: boolean;
+  tied: boolean;
   highlight: boolean;
   voteOpen: boolean;
   reporting: boolean;
@@ -488,18 +571,31 @@ function ProposalCard({
 }) {
   const canVote = voteOpen && proposal.status === "voting";
   const isLead = lead && proposal.voteCount > 0;
+  const voteLabel = voted
+    ? proposal.voteCount > 0
+      ? `투표함, ${proposal.voteCount}표`
+      : "투표함"
+    : proposal.voteCount > 0
+      ? `이거요! 투표 ${proposal.voteCount}`
+      : "이거요!";
 
   return (
     <BoardRow id={`proposal-${proposal.id}`} lead={isLead} highlight={highlight}>
-      <div className="ui-rank mono">{String(rank).padStart(2, "0")}</div>
+      <div className="ui-rank mono" aria-hidden={!showRank}>
+        {showRank ? String(rank).padStart(2, "0") : ""}
+      </div>
       <div>
         <div className="ui-title-line">
           <h3>{proposal.title}</h3>
-          <StatusBadge proposal={proposal} lead={isLead} />
+          <StatusBadge proposal={proposal} lead={isLead} tied={tied && isLead} />
         </div>
         {proposal.detail ? <p className="ui-detail">{proposal.detail}</p> : null}
         <div className="ui-meta">
-          {proposal.operatorMade ? <Badge tone="operator">운영자 예시</Badge> : <span>@{proposal.proposerName || OPERATOR_LABEL}</span>}
+          {proposal.operatorMade ? (
+            <Badge tone="operator">운영자 예시</Badge>
+          ) : (
+            <span className="ui-meta-who">@{proposal.proposerName || OPERATOR_LABEL}</span>
+          )}
           <time dateTime={proposal.createdAt}>{formatKstShort(proposal.createdAt)}</time>
           {reporting ? (
             <span className="report-confirm">
@@ -526,13 +622,13 @@ function ProposalCard({
         type="button"
         className={voted ? "ui-btn ui-btn--vote is-on" : "ui-btn ui-btn--vote"}
         aria-pressed={voted}
-        aria-label={`이거요! 투표 ${proposal.voteCount}`}
+        aria-label={voteLabel}
         disabled={!canVote}
         onClick={onVote}
       >
-        <IconArrowUp className="ui-vote-icon" width={14} height={14} />
-        <span className="ui-vote-l">이거요!</span>
-        <span className="ui-vote-n">{proposal.voteCount}</span>
+        {voted ? <IconCheck className="ui-vote-icon" width={14} height={14} /> : <IconArrowUp className="ui-vote-icon" width={14} height={14} />}
+        <span className="ui-vote-l">{voted ? "투표함" : "이거요!"}</span>
+        {proposal.voteCount > 0 ? <span className="ui-vote-n">{proposal.voteCount}</span> : null}
       </button>
     </BoardRow>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isOperatorOrigin, isOperatorProposalId, shareDescription } from "../shared/copy";
-import { currentWeek } from "../shared/week";
+import { currentWeek, formatWeekLabelKo } from "../shared/week";
 
 describe("operator origin and share copy", () => {
   it("detects seed ids and walks sourceProposalId chains without trusting proposerName", () => {
@@ -54,5 +54,10 @@ describe("KST week clock", () => {
     expect(week.phase).toBe("voting");
     expect(week.voteOpen).toBe(true);
     expect(week.dDay).toBe(7);
+  });
+
+  it("formats hall week labels as 월 일 주", () => {
+    expect(formatWeekLabelKo("2027.01.04 주")).toBe("1월 4일 주");
+    expect(formatWeekLabelKo("2026-12-28")).toBe("12월 28일 주");
   });
 });

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
+import { formatKst } from "@shared/week";
 import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
 import { featureById, features, type FeatureModule } from "@/features/registry";
 import { OperatorBadge } from "@/components/OperatorBadge";
@@ -94,6 +95,11 @@ function FeatureRunner({ feature }: { feature: FeatureModule }) {
       <Suspense fallback={<p className="muted">기능을 불러오는 중…</p>}>
         <Loaded />
       </Suspense>
+      {!feature.operatorMade ? (
+        <p className="meta runner-credit">
+          제안 @{feature.proposer || OPERATOR_LABEL} · {feature.week}주차 · {formatKst(feature.shippedAt)}
+        </p>
+      ) : null}
     </FeatureErrorBoundary>
   );
 }

@@ -125,3 +125,23 @@ export function formatKstShort(iso: string | null | undefined): string {
   const parts = kstParts(new Date(iso));
   return `${pad(parts.month)}.${pad(parts.day)}`;
 }
+
+/** Hall display: "1월 4일 주" from a week label or monday id / ISO. */
+export function formatWeekLabelKo(labelOrIso: string | null | undefined): string {
+  if (!labelOrIso) return "";
+  const fromLabel = labelOrIso.match(/^(\d{4})\.(\d{2})\.(\d{2})\s*주$/);
+  if (fromLabel) {
+    return `${Number(fromLabel[2])}월 ${Number(fromLabel[3])}일 주`;
+  }
+  const fromId = labelOrIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (fromId) {
+    return `${Number(fromId[2])}월 ${Number(fromId[3])}일 주`;
+  }
+  try {
+    const parts = kstParts(new Date(labelOrIso));
+    if (!Number.isNaN(parts.year)) return `${parts.month}월 ${parts.day}일 주`;
+  } catch {
+    // fall through
+  }
+  return labelOrIso;
+}

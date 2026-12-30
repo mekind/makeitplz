@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import type { HallEntry } from "@shared/types";
-import { formatKst } from "@shared/week";
+import { formatKst, formatWeekLabelKo } from "@shared/week";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
 import { sourceUrl } from "@/lib/source";
@@ -47,7 +47,7 @@ export function Hall() {
                 {formatKst(entry.shippedAt)}
               </time>
               <article>
-                <p className="ui-kicker">{entry.weekLabel.replace(/^(\d{4})\./, "").replace(/ 주$/, "주차")}</p>
+                <p className="ui-kicker">{formatWeekLabelKo(entry.weekLabel)}</p>
                 <h2>{entry.title}</h2>
                 <p>{entry.detail}</p>
                 <p className="meta">

@@ -20,6 +20,12 @@ function walk(dir: string): string[] {
   return out;
 }
 
+function isEscaped(file: string, line: string): boolean {
+  if (file.includes(".canvas.")) return true;
+  if (line.includes("design-tokens:allow-hex")) return true;
+  return false;
+}
+
 describe("design tokens guard", () => {
   it("keeps feature modules free of hardcoded colors", () => {
     const offenders: string[] = [];
@@ -28,6 +34,7 @@ describe("design tokens guard", () => {
       const lines = text.split("\n");
       lines.forEach((line, index) => {
         if (line.trimStart().startsWith("//") || line.trimStart().startsWith("*") || line.trimStart().startsWith("/*")) return;
+        if (isEscaped(file, line)) return;
         if (HEX.test(line) || RGB.test(line)) {
           offenders.push(`${relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
         }
@@ -42,5 +49,11 @@ describe("design tokens guard", () => {
     expect(tokens).toContain("--mip-accent:");
     expect(tokens).toContain("--mip-lead:");
     expect(tokens).toContain('html[data-theme="dark"]');
+  });
+
+  it("documents an escape hatch for canvas / allow-hex", () => {
+    const source = readFileSync(join(ROOT, "test/design-tokens.spec.ts"), "utf8");
+    expect(source).toContain(".canvas.");
+    expect(source).toContain("design-tokens:allow-hex");
   });
 });

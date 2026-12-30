@@ -20,11 +20,14 @@ export function OverflowMenu({
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      triggerRef.current?.focus();
     };
     const onPointer = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
@@ -40,6 +43,7 @@ export function OverflowMenu({
   return (
     <div className="ui-overflow" ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
         className="ui-overflow-trigger"
         aria-label={label}
@@ -60,6 +64,7 @@ export function OverflowMenu({
               className={action.danger ? "is-danger" : undefined}
               onClick={() => {
                 setOpen(false);
+                triggerRef.current?.focus();
                 action.onSelect();
               }}
             >
