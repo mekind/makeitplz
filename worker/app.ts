@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { isImpossibleReason } from "../shared/types";
 import { adminAccess } from "./access";
 import { clientIp, ensureVoter, ipHash } from "./identity";
-import { HttpError, readJson, stringField, type AppEnv } from "./http";
+import { HttpError, readJson, stringField, StepError, withStep, type AppEnv } from "./http";
 import { consumeRateLimit } from "./rate";
 import {
   adminOverview,
@@ -49,7 +49,17 @@ const app = new Hono<AppEnv>();
 
 app.onError((err, c) => {
   if (err instanceof HttpError) return c.json({ error: err.message, code: err.code }, err.status);
-  console.error(err);
+  if (err instanceof StepError) {
+    return c.json({ error: "잠시 문제가 생겼어요.", code: "internal", step: err.step }, 500);
+  }
+  console.error(
+    JSON.stringify({
+      level: "error",
+      step: "unhandled",
+      name: err instanceof Error ? err.name : "Error",
+      message: err instanceof Error ? err.message : String(err),
+    }),
+  );
   return c.json({ error: "잠시 문제가 생겼어요.", code: "internal" }, 500);
 });
 
@@ -201,7 +211,7 @@ app.get("/api/admin/overview", async (c) => {
 
 app.post("/api/admin/rollover", async (c) => {
   await prepareDb(c.env);
-  await auditRollover(c.env);
+  await withStep("audit_rollover", () => auditRollover(c.env));
   return c.json({ ok: true });
 });
 

@@ -45,6 +45,14 @@ class Prepared {
     if (colName) return row[colName] ?? null;
     return { ...row };
   }
+
+  /** Execute like D1 batch items: writes via run(), reads via all(). */
+  async executeForBatch(): Promise<{ success: true; results: Record<string, unknown>[]; meta: Record<string, unknown> }> {
+    const trimmed = this.sql.trim().toLowerCase();
+    if (trimmed.startsWith("select") || trimmed.startsWith("with")) return this.all();
+    const ran = await this.run();
+    return { success: true, results: [], meta: ran.meta };
+  }
 }
 
 class Shim {
@@ -55,9 +63,16 @@ class Shim {
   }
 
   async batch(statements: Prepared[]): Promise<{ success: true; results: Record<string, unknown>[]; meta: Record<string, unknown> }[]> {
-    const results = [];
-    for (const statement of statements) results.push(await statement.all());
-    return results;
+    this.sqlite.exec("BEGIN");
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.executeForBatch());
+      this.sqlite.exec("COMMIT");
+      return results;
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   async exec(query: string): Promise<{ count: number; duration: number }> {
