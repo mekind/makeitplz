@@ -70,6 +70,8 @@ pnpm exec wrangler pages project create makeitplz --production-branch main
 
 ## 4. 시크릿과 변수
 
+공개 변수(plain-text vars)는 `wrangler.toml`의 `[vars]`에서 관리합니다. `wrangler pages deploy`가 프로젝트의 공개 변수를 이 파일에 적힌 값으로 교체하기 때문입니다. 시크릿은 계속 Cloudflare Pages의 시크릿으로 등록합니다.
+
 프로덕션 `ENVIRONMENT`는 `production`이어야 합니다. 값이 비어 있거나 `development`가 아니면 개발용 우회, 개발용 salt, Turnstile 생략이 모두 거절됩니다. `wrangler.toml`의 `[vars]`에 `ENVIRONMENT = "production"`이 있습니다.
 
 ```bash
