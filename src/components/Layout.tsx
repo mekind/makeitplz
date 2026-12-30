@@ -111,7 +111,7 @@ export function Layout() {
         </div>
         <p className="source-pill">소스 공개(읽기 전용)</p>
         <p className="muted">
-          © {new Date().getFullYear()} 김동성 · <a href="/admin">관리</a>
+          © {new Date().getFullYear()} MakeItPlz · <a href="/admin">관리</a>
         </p>
       </footer>
       <PixelPet />
