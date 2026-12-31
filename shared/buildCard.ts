@@ -2,9 +2,9 @@ import { closeWeekdayKo, formatCloseClock, formatKstMdDowTime, shiftWeekId } fro
 import type { PreviousBuildView } from "./types";
 
 function weekWord(buildWeekId: string, currentWeekId: string): string {
-  if (buildWeekId === currentWeekId) return "이번 주";
-  if (shiftWeekId(currentWeekId, -7) === buildWeekId) return "지난주";
-  return "이전 주";
+  if (buildWeekId === currentWeekId) return "이번 회차";
+  if (shiftWeekId(currentWeekId, -7) === buildWeekId) return "지난 회차";
+  return "이전 회차";
 }
 
 export function buildCardHeadline(build: PreviousBuildView, now: number, currentWeekId: string): string {

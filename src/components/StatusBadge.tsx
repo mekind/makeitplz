@@ -11,7 +11,7 @@ export function StatusBadge({ proposal, lead, tied }: { proposal: ProposalView; 
   return (
     <>
       {lead ? <Badge tone="lead">{tied ? "공동 1위" : "현재 1위"}</Badge> : null}
-      {proposal.carryRank ? <Badge tone="carry">지난주 {proposal.carryRank}위 이월</Badge> : null}
+      {proposal.carryRank ? <Badge tone="carry">지난 회차 {proposal.carryRank}위 이월</Badge> : null}
       {showStatus ? <Badge tone={proposal.status === "shipped" ? "shipped" : proposal.status === "winner" ? "winner" : "muted"}>{reason ?? STATUS_LABEL[proposal.status]}</Badge> : null}
     </>
   );

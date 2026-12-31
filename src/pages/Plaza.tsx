@@ -269,7 +269,7 @@ export function Plaza() {
           <p className="note plaza-notice">지금은 제안과 투표를 잠시 멈춰 두었어요.</p>
         ) : null}
         {!data.week.voteOpen && !data.settings.writesFrozen ? (
-          <p className="note plaza-notice">이번 주 투표는 마감됐어요. 지금 남기면 다음 주 광장에 올라가요.</p>
+          <p className="note plaza-notice">이번 회차 투표는 마감됐어요. 지금 남기면 다음 회차 광장에 올라가요.</p>
         ) : null}
       </>
     );
@@ -296,7 +296,7 @@ export function Plaza() {
         onChange={(event) => setTitle(event.target.value)}
         maxLength={40}
         required
-        placeholder="이번 주에 뭐가 있으면 좋겠어요?"
+        placeholder="이번 회차에 뭐가 있으면 좋겠어요?"
         disabled={home.settings.writesFrozen || pending}
       />
       {formExtra ? (
@@ -336,12 +336,12 @@ export function Plaza() {
   );
 
   const entryCopy = !home.week.voteOpen && !home.settings.writesFrozen
-    ? "투표는 마감됐어요. 남기면 다음 주 광장에 올라가요."
-    : "이번 주에 뭐가 있으면 좋겠어요?";
+    ? "투표는 마감됐어요. 남기면 다음 회차 광장에 올라가요."
+    : "이번 회차에 뭐가 있으면 좋겠어요?";
   const entryCta = home.settings.writesFrozen
     ? "안내 보기"
     : !home.week.voteOpen
-      ? "다음 주에 남기기"
+      ? "다음 회차에 남기기"
       : "제안하기";
 
   return (
@@ -371,7 +371,7 @@ export function Plaza() {
         <BuildCard key={build.weekId} build={build} currentWeekId={home.week.id} />
       ))}
 
-      <Board aria-label="이번 주 후보" id="candidates">
+      <Board aria-label="이번 회차 후보" id="candidates">
         <div className="propose-mobile-slot">
           {mobileFormOpen ? (
             <form className="propose-mobile" onSubmit={(event) => void onSubmit(event)}>
@@ -391,7 +391,7 @@ export function Plaza() {
 
         <BoardHead>
           <h2>
-            이번 주 후보<span className="count">{active.length}</span>
+            이번 회차 후보<span className="count">{active.length}</span>
           </h2>
           <Segmented label="정렬">
             <Segment active={sort === "votes"} onClick={() => setSort("votes")}>
@@ -474,7 +474,7 @@ export function Plaza() {
                 <IconChevronDown />
               </summary>
               <div className="board-rows">
-                {excluded.length === 0 ? <p className="muted" style={{ padding: "14px 16px" }}>이번 주 제외된 제안은 없어요.</p> : null}
+                {excluded.length === 0 ? <p className="muted" style={{ padding: "14px 16px" }}>이번 회차 제외된 제안은 없어요.</p> : null}
                 {excluded.map((proposal) => (
                   <article key={proposal.id} id={`proposal-${proposal.id}`} className={highlight === proposal.id ? "ui-row is-highlight" : "ui-row"}>
                     <div className="ui-rank" aria-hidden="true">
@@ -519,22 +519,22 @@ export function Plaza() {
         </Panel>
 
         <Panel className="schedule">
-          <h3>이번 주 일정</h3>
+          <h3>이번 회차 일정</h3>
           <ol>
             <li className={scheduleNow === "week" ? "is-now" : undefined}>
-              <b>월–일</b>
+              <b>토–금</b>
               <span>제안·투표</span>
             </li>
             <li className={scheduleNow === "deadline" ? "is-now" : undefined}>
-              <b>일 {formatCloseClock()}</b>
-              <span>마감</span>
+              <b>금 {formatCloseClock()}</b>
+              <span>마감, 다음 회차 시작</span>
             </li>
             <li className={scheduleNow === "ship" ? "is-now" : undefined}>
               <b>다음 주 목 {formatShipClock()}</b>
               <span>배포 목표</span>
             </li>
             <li>
-              <b>다음 주 일 {formatCloseClock()}</b>
+              <b>그 주 금 {formatCloseClock()}</b>
               <span>최종 기한</span>
             </li>
           </ol>

@@ -8,7 +8,7 @@ export function BuildCard({ build, currentWeekId }: { build: PreviousBuildView; 
   const reasonParts = [build.excludedWinner?.reasonLabel, build.excludedWinner?.comment].filter(Boolean);
 
   return (
-    <aside className="build-card" aria-label="지난주 제작">
+    <aside className="build-card" aria-label="지난 회차 제작">
       <p className="build-card-kicker">{buildCardHeadline(build, now, currentWeekId)}</p>
       {title ? (
         build.phase === "shipped" && build.featureId ? (

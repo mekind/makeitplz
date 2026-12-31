@@ -8,14 +8,15 @@ interface Ymd {
 
 /**
  * 확정 일정. 마감·배포·광장 전환 시각의 단일 소스입니다.
- * 런칭 이후 투표는 월–일, 일요일 23:59 KST 마감입니다.
+ * 런칭 이후 투표는 토–금, 금요일 23:59:59 KST 마감입니다.
  */
 export const SCHEDULE = {
   final: true,
   launchDate: "2027-01-04",
-  /** 런칭 전 광장은 2026-12-28 주를 보여 주고, 이 시각에 1회차로 넘어갑니다. */
+  /** 런칭 전 광장은 2026-12-28 회차를 보여 주고, 이 시각에 1회차로 넘어갑니다. */
   launchPlazaAt: "2027-01-03T12:00:00.000Z",
-  firstCloseDate: "2027-01-10",
+  firstCloseDate: "2027-01-08",
+  closeWeekday: 5,
   closeHour: 23,
   closeMinute: 59,
   closeSecond: 59,
@@ -107,6 +108,15 @@ function sundayOfMonday(monday: Ymd): Ymd {
   return addDays(monday.year, monday.month, monday.day, 6);
 }
 
+function closeDateForMonday(monday: Ymd): Ymd {
+  const delta = (SCHEDULE.closeWeekday - 1 + 7) % 7;
+  return addDays(monday.year, monday.month, monday.day, delta);
+}
+
+function formatWindowLabel(start: Ymd, end: Ymd): string {
+  return `${start.month}/${start.day}–${end.month}/${end.day}`;
+}
+
 /** (close, nextClose] 안의 목요일 21:00 KST. */
 function shipTargetAfter(close: Date, nextClose: Date): Date {
   const start = kstParts(close);
@@ -140,18 +150,19 @@ function launchWeekTimes(monday: Ymd): Pick<
   WeekView,
   "id" | "label" | "startsAt" | "voteDeadlineAt" | "shipsAt" | "shipDeadlineAt" | "switchesAt"
 > {
-  const sunday = sundayOfMonday(monday);
-  const close = closeInstantOn(sunday);
-  const nextSunday = addDays(sunday.year, sunday.month, sunday.day, 7);
-  const nextClose = closeInstantOn(nextSunday);
+  const closeDay = closeDateForMonday(monday);
+  const close = closeInstantOn(closeDay);
+  const nextMonday = addDays(monday.year, monday.month, monday.day, 7);
+  const nextClose = closeInstantOn(closeDateForMonday(nextMonday));
   const shipsAt = shipTargetAfter(close, nextClose);
-  const startsAt =
-    formatId(monday) === SCHEDULE.launchDate
-      ? SCHEDULE.launchPlazaAt
-      : kstInstant(monday.year, monday.month, monday.day, 0, 0, 0).toISOString();
+  const isFirst = formatId(monday) === SCHEDULE.launchDate;
+  const windowStart = isFirst ? monday : addDays(closeDay.year, closeDay.month, closeDay.day, -6);
+  const startsAt = isFirst
+    ? SCHEDULE.launchPlazaAt
+    : kstInstant(windowStart.year, windowStart.month, windowStart.day, 0, 0, 0).toISOString();
   return {
     id: formatId(monday),
-    label: `${monday.year}.${pad(monday.month)}.${pad(monday.day)} 주`,
+    label: formatWindowLabel(windowStart, closeDay),
     startsAt,
     voteDeadlineAt: close.toISOString(),
     shipsAt: shipsAt.toISOString(),
@@ -205,7 +216,7 @@ function launchRoundMonday(now: Date): Ymd {
   return monday;
 }
 
-/** 광장에 보여줄 주. 런칭 전에는 일요일 21:00, 이후에는 일요일 23:59 마감과 동시에 다음 주로 넘어갑니다. */
+/** 광장에 보여줄 회차. 런칭 전에는 일요일 21:00, 이후에는 금요일 23:59 마감과 동시에 다음 회차로 넘어갑니다. */
 export function currentWeek(now = new Date()): WeekView {
   const parts = kstParts(now);
   if (now.getTime() < Date.parse(SCHEDULE.launchPlazaAt)) {
@@ -282,7 +293,11 @@ export function formatCloseClock(): string {
 }
 
 export function closeWeekdayKo(): string {
-  return weekdayKo(parseMondayId(SCHEDULE.firstCloseDate));
+  return WEEKDAY_KO[SCHEDULE.closeWeekday] ?? weekdayKo(parseMondayId(SCHEDULE.firstCloseDate));
+}
+
+export function openWeekdayKo(): string {
+  return WEEKDAY_KO[(SCHEDULE.closeWeekday + 1) % 7] ?? "";
 }
 
 export function formatShipClock(): string {
@@ -301,15 +316,17 @@ export function trialShipIso(round: number): string {
   return weekTimesFromMondayId(formatId(monday)).shipsAt;
 }
 
-/** Hall display: "1월 4일 주" from a week label or monday id / ISO. */
+/** Hall display: voting window, or "1월 4일 주" for pre-launch labels. */
 export function formatWeekLabelKo(labelOrIso: string | null | undefined): string {
   if (!labelOrIso) return "";
+  if (/^\d{1,2}\/\d{1,2}–\d{1,2}\/\d{1,2}$/.test(labelOrIso)) return labelOrIso;
   const fromLabel = labelOrIso.match(/^(\d{4})\.(\d{2})\.(\d{2})\s*주$/);
   if (fromLabel) {
     return `${Number(fromLabel[2])}월 ${Number(fromLabel[3])}일 주`;
   }
   const fromId = labelOrIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (fromId) {
+    if (isLaunchWeekId(labelOrIso)) return weekTimesFromMondayId(labelOrIso).label;
     return `${Number(fromId[2])}월 ${Number(fromId[3])}일 주`;
   }
   try {

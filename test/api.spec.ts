@@ -1428,11 +1428,11 @@ describe("thursday ship cycle, overlap, and fallback", () => {
     expect(currentWeek(duringVote).voteOpen).toBe(true);
     const home = await listHome(env, "votes", duringVote);
     expect(home.week.shipsAt).toBe("2027-01-21T12:00:00.000Z");
-    expect(home.week.switchesAt).toBe("2027-01-17T14:59:59.000Z");
+    expect(home.week.switchesAt).toBe("2027-01-15T14:59:59.000Z");
     expect(home.previousBuild?.phase).toBe("winner");
     expect(home.previousBuild?.title).toBe("지난주 1등 기능");
     expect(home.previousBuild?.shipsAt).toBe("2027-01-14T12:00:00.000Z");
-    expect(home.previousBuild?.shipDeadlineAt).toBe("2027-01-17T14:59:59.000Z");
+    expect(home.previousBuild?.shipDeadlineAt).toBe("2027-01-15T14:59:59.000Z");
     expect(home.previousBuild?.shipsAt).not.toBe("2027-01-10T12:00:00.000Z");
   });
 
@@ -1587,7 +1587,7 @@ describe("thursday ship cycle, overlap, and fallback", () => {
       reportCount: 0,
       createdAt: "2027-01-04T01:00:00.000Z",
     });
-    const afterNextClose = new Date("2027-01-17T15:00:00.000Z"); // after Sun 23:59 KST of 2027-01-17
+    const afterNextClose = new Date("2027-01-15T15:00:00.000Z"); // Sat 00:00 KST after Fri 1/15 close
     expect(currentWeek(afterNextClose).id).toBe("2027-01-18");
     expect(currentWeek(afterNextClose).voteOpen).toBe(true);
     home = await listHome(env, "votes", afterNextClose);
@@ -1674,6 +1674,64 @@ describe("thursday ship cycle, overlap, and fallback", () => {
     expect(votedCopy?.status).toBe("impossible");
     expect(votedCopy?.voteCount).toBe(2);
     expect(votedCopy?.impossibleComment).toBe("차순위로 제작하게 되어 이번 투표에서 뺐어요.");
+  });
+
+  it("lazy-rolls at Friday close and places Saturday late approvals on the open round", async () => {
+    const db = getDb(env.DB);
+    await insertWeek("2027-01-04", { carryProcessed: 0, finalized: 0 });
+    await db.insert(proposals).values([
+      {
+        id: "fri-a",
+        weekId: "2027-01-04",
+        title: "금요일 1등",
+        titleNorm: "금요일 1등",
+        detail: "",
+        proposerName: "가",
+        status: "voting",
+        voteCount: 5,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T01:00:00.000Z",
+      },
+      {
+        id: "fri-b",
+        weekId: "2027-01-04",
+        title: "금요일 2등",
+        titleNorm: "금요일 2등",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 2,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-04T02:00:00.000Z",
+      },
+      {
+        id: "sat-pending",
+        weekId: "2027-01-04",
+        title: "토요일 승인",
+        titleNorm: "토요일 승인",
+        detail: "",
+        proposerName: "대기",
+        status: "pending",
+        voteCount: 0,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-08T01:00:00.000Z",
+      },
+    ]);
+    const saturday = new Date("2027-01-08T15:00:00.000Z"); // Sat 00:00 KST
+    expect(currentWeek(saturday).id).toBe("2027-01-11");
+    const home = await listHome(env, "votes", saturday);
+    expect(home.week.id).toBe("2027-01-11");
+    expect((await db.select().from(proposals).where(eq(proposals.id, "fri-a")))[0]?.status).toBe("winner");
+    expect((await db.select().from(proposals).where(eq(proposals.weekId, "2027-01-11"))).some((row) => row.title === "금요일 2등")).toBe(
+      true,
+    );
+
+    const approved = await approveProposal(env, "sat-pending", saturday);
+    expect(approved.placedInWeekId).toBe("2027-01-11");
+    expect(approved.proposal.weekId).toBe("2027-01-11");
   });
 
   it("lazy-rolls a closed launch week on home read and stays idempotent", async () => {

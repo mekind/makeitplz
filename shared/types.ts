@@ -34,9 +34,9 @@ export interface WeekView {
   voteDeadlineAt: string;
   /** 다음 주 목요일 21:00 KST 공개 목표. 주차 id에서 계산합니다. */
   shipsAt: string;
-  /** 다음 주 일요일 23:59:59 KST 공개 마감. 다음 투표 마감과 같습니다. */
+  /** 다음 금요일 23:59:59 KST 공개 마감. 다음 투표 마감과 같습니다. */
   shipDeadlineAt: string;
-  /** 광장 주차 전환. 런칭 전은 일요일 21:00, 이후는 일요일 23:59 마감과 같습니다. */
+  /** 광장 회차 전환. 런칭 전은 일요일 21:00, 이후는 금요일 23:59 마감과 같습니다. */
   switchesAt: string;
   phase: "voting" | "building";
   dDay: number;

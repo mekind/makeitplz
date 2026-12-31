@@ -269,7 +269,7 @@ export async function listPendingTies(db: AppDb, now = new Date()) {
     const ancestry = await loadProposalAncestry(db, decision.tied);
     pending.push({
       weekId: week.id,
-      weekLabel: week.label,
+      weekLabel: /^\d{4}-\d{2}-\d{2}$/.test(week.id) ? weekTimesFromMondayId(week.id).label : week.label,
       topVotes: decision.topVotes,
       candidates: decision.tied.map((row) => toAdmin(row, operatorMadeFromMap(row, ancestry))),
     });
@@ -536,7 +536,7 @@ async function snapshotWeekBuild(db: AppDb, weekId: string, now: Date): Promise<
   }
   return {
     weekId,
-    weekLabel: weekRow?.label ?? times.label,
+    weekLabel: times.label,
     phase,
     title: featured?.title ?? excludedWinner?.title ?? null,
     proposalId: featured?.id ?? null,
@@ -774,7 +774,7 @@ export async function listHall(env: MakeItPlzEnv): Promise<HallEntry[]> {
   return shipped.map(({ proposal, weekLabel }) => ({
     proposalId: proposal.id,
     weekId: proposal.weekId,
-    weekLabel: weekLabel ?? proposal.weekId,
+    weekLabel: /^\d{4}-\d{2}-\d{2}$/.test(proposal.weekId) ? weekTimesFromMondayId(proposal.weekId).label : (weekLabel ?? proposal.weekId),
     title: proposal.title,
     detail: proposal.detail,
     proposerName: proposal.proposerName,
@@ -969,7 +969,7 @@ async function withdrawCarriedCopy(db: AppDb, proposal: ProposalRow): Promise<vo
  * Approve a pending proposal.
  * Before its week's vote deadline: become voting on the same week.
  * After the deadline: place as a fresh voting candidate on submissionWeek(now)
- * (Fri 23:59–Sun 21:00 주차 전환 전 → next week; later → currently open week). Never counts as a carry.
+ * After launch, late approval goes to the currently open round. Pre-launch weekend still queues the next id. Never counts as a carry.
  */
 export async function approveProposal(env: MakeItPlzEnv, id: string, now = new Date()) {
   const db = getDb(env.DB);
