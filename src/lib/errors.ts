@@ -17,7 +17,7 @@ export function explainApiError(reason: unknown, fallback = "요청에 실패했
     case "rate_limited":
       return "요청이 너무 빨라요. 조금만 기다렸다가 다시 해 주세요.";
     case "duplicate_title":
-      return "이번 주에 같은 제목이 이미 있어요. 다른 말로 적어 주세요.";
+      return "이번 회차에 같은 제목이 이미 있어요. 다른 말로 적어 주세요.";
     case "writes_frozen":
       return "지금은 제안과 투표를 잠시 멈춰 두었어요.";
     case "url_blocked":

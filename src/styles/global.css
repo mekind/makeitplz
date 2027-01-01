@@ -325,7 +325,8 @@ svg { display: block; }
 }
 .rules-banner summary::-webkit-details-marker { display: none; }
 .rules-title { font-weight: 800; }
-.rules-summary { color: var(--mip-muted); font-size: 0.92rem; line-height: 1.35; }
+.rules-summary { color: var(--mip-ink-2); font-size: 0.92rem; line-height: 1.35; }
+.plaza-hero .rules-banner { margin-top: 4px; }
 .rules-banner ul {
   margin: 10px 0 0;
   padding-left: 1.1rem;
@@ -473,7 +474,6 @@ svg { display: block; }
   line-height: 1.4;
 }
 .admin-builds .admin-actions { flex-wrap: wrap; }
-.plaza-rules-mobile { display: none; }
 .plaza-notices { display: grid; gap: 8px; }
 .plaza-notices-mobile { display: none; }
 .pending-share-notice {
@@ -742,29 +742,29 @@ html[data-input-focus="1"] .pixel-roam {
   .site-nav a { padding: 0 8px; font-size: 14px; }
   .site-nav a.active::after { left: 8px; right: 8px; }
   .plaza-side-desktop { display: none; }
-  .plaza-rules-mobile { display: block; }
   .plaza-notices-mobile { display: grid; }
   .hall-layout, .admin-switches, .impossible-form { grid-template-columns: 1fr; }
   .timeline li { grid-template-columns: 1fr; }
   .site-footer { flex-direction: column; align-items: start; }
-  .plaza-rules-mobile .rules-banner summary {
+  .plaza-hero .rules-banner summary {
     display: grid;
     gap: 2px;
   }
-  .plaza-rules-mobile .rules-title {
+  .plaza-hero .rules-title {
     font-size: 12px;
     font-weight: 700;
     color: var(--mip-muted);
   }
-  .plaza-rules-mobile .rules-summary {
+  .plaza-hero .rules-summary {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     min-width: 0;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
     color: var(--mip-ink-2);
     font-size: 13.5px;
     font-weight: 600;
+    line-height: 1.35;
   }
   .guest-form { flex-direction: column; }
   .guest-form .btn, .guest-form .ui-btn { width: 100%; }

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { DEFAULT_OG_IMAGE_PATH } from "../shared/copy";
 import { parseReferralChannel } from "../shared/referral";
 import { isImpossibleReason } from "../shared/types";
 import { adminAccess } from "./access";
@@ -147,7 +148,7 @@ app.post("/api/ref", async (c) => {
   return c.body(null, 204);
 });
 
-// TODO: SVG OG is unused by share crawlers (X/KakaoTalk need PNG). Share pages use /og/og-light.png.
+// TODO: SVG OG is unused by share crawlers (X/KakaoTalk need PNG). Share pages use DEFAULT_OG_IMAGE_PATH (/og/og-light-v2.png).
 app.get("/api/og/:id", async (c) => {
   const rows = await getDb(c.env.DB)
     .select()
@@ -310,7 +311,7 @@ app.post("/api/admin/settings", async (c) => {
 export function renderSharePage(title: string, description: string, proposalId: string, origin: string): string {
   const pageUrl = `${origin}/p/${proposalId}`;
   // Static PNG — SVG from /api/og/:id does not render in X/KakaoTalk previews.
-  const image = `${origin}/og/og-light.png`;
+  const image = `${origin}${DEFAULT_OG_IMAGE_PATH}`;
   const target = `${origin}/?highlight=${encodeURIComponent(proposalId)}`;
   return `<!doctype html>
 <html lang="ko">

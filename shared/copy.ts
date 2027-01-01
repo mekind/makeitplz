@@ -26,7 +26,19 @@ export const CONTACT = {
 } as const;
 
 export const PLAZA_LEDE =
-  "원하는 기능을 제안하고 투표해 주세요. 1등 기능은 다음 주 목요일 밤 9시 공개를 목표로 만들어요.";
+  "기능을 제안하고 투표해 주세요. 표를 가장 많이 받은 기능은 AI 봇이 만들어 다음 주에 추가합니다.";
+
+/** 사이트·공유 카드 기본 설명. */
+export const SITE_DESCRIPTION =
+  "다음에 붙일 기능을 제안하고 투표해 주세요. 1등은 AI 봇이 만들어 다음 주에 추가합니다.";
+
+/** 히어로·푸터에 쓰는 헤드라인. */
+export const SITE_HEADLINE = "이 사이트, 다음엔 뭘 붙일까요?";
+
+export const SITE_TITLE = `MakeItPlz 만들어주세요 | ${SITE_HEADLINE}`;
+
+/** 정적·동적 OG 기본 이미지. 공유 페이지·index.html 이 경로를 씁니다. */
+export const DEFAULT_OG_IMAGE_PATH = "/og/og-light-v2.png";
 
 /** CONTACT_EMAIL 로 바꾸고 싶을 때 예: kind: "email", href: "mailto:you@example.com", label: "you@example.com" */
 export type ContactConfig = typeof CONTACT;
@@ -62,8 +74,8 @@ export function isOperatorOrigin(
 }
 
 export function shareDescription(proposerName: string, operatorMade: boolean): string {
-  if (operatorMade) return "운영자가 올린 예시 후보예요. 말만 해요. 일요일에 만들어요.";
-  return `${proposerName} 님이 만들어달라고 했어요. 말만 해요. 일요일에 만들어요.`;
+  if (operatorMade) return "운영자가 올린 예시 후보예요. 1등은 AI 봇이 만들어 다음 주에 추가해요.";
+  return `${proposerName} 님이 만들어달라고 했어요. 1등은 AI 봇이 만들어 다음 주에 추가해요.`;
 }
 
 /**
@@ -99,7 +111,7 @@ const FIRST_SHIP = trialShipIso(1);
 const FOURTH_SHIP = trialShipIso(SCHEDULE.trialRounds);
 const FIRST_WINDOW = weekTimesFromMondayId(SCHEDULE.launchDate).label;
 
-/** 제안 폼 옆 운영 규칙. 짧게 유지하고, 모바일에서는 RulesBanner가 접습니다. */
+/** 광장 히어로 근처 운영 규칙. 요약은 항상 보이고, 상세는 RulesBanner에서 펼칩니다. */
 export const PLAZA_RULES = {
   title: "이번 시즌 운영 안내",
   summary: `투표 4회 시험 운영(1/4~${mdKo(FOURTH_CLOSE)}) · 목요일 배포 목표 · 큰 기능은 축소 구현`,

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { CONTACT, FOOTER_PRIVACY } from "@shared/copy";
+import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
 import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
@@ -98,7 +98,7 @@ export function Layout() {
           <p className="wordmark footer-mark">
             makeit<span>plz</span>
           </p>
-          <p>말만 해요. 일요일에 만들어요.</p>
+          <p>{SITE_HEADLINE}</p>
           <p className="footer-privacy">
             {FOOTER_PRIVACY.storage} {FOOTER_PRIVACY.deletion}{" "}
             <a href={CONTACT.href} rel="noreferrer">

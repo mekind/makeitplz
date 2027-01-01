@@ -1,6 +1,6 @@
 import { PLAZA_RULES } from "@shared/copy";
 
-/** 기본은 접힘. 모바일에서 첫 투표 버튼이 접히지 않도록 펼치지 않습니다. */
+/** 요약은 항상 보이고, 상세 목록만 펼칩니다. */
 export function RulesBanner() {
   return (
     <details className="rules-banner">
