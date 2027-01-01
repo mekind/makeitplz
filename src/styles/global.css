@@ -156,7 +156,7 @@ svg { display: block; }
   min-height: var(--mip-touch);
   min-width: var(--mip-touch);
 }
-.footer-privacy, .footer-source, .footer-results-x {
+.footer-privacy, .footer-source, .footer-results-x, .footer-contact {
   max-width: 42rem;
   margin-top: 8px;
   font-size: 0.88rem;
@@ -165,10 +165,34 @@ svg { display: block; }
 }
 .footer-source a,
 .footer-results-x a,
+.footer-contact a,
 .build-card-results-x a { font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 .footer-results-x,
 .build-card-results-x {
   margin: 0;
+}
+.footer-contact {
+  display: grid;
+  gap: var(--mip-space-2);
+}
+.footer-contact-label {
+  margin: 0;
+  font-weight: 700;
+  color: var(--mip-ink-2);
+}
+.footer-contact-channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mip-space-1) var(--mip-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.footer-contact-channels a {
+  justify-content: flex-start;
+  padding-block: var(--mip-space-3);
+  text-align: left;
+  word-break: keep-all;
 }
 .source-pill {
   display: inline-flex;
@@ -207,6 +231,15 @@ svg { display: block; }
   color: var(--mip-ink-2);
   font-size: var(--mip-text-sm);
   font-weight: 700;
+}
+.round-theme-next {
+  margin: 4px 0 0;
+  max-width: 36rem;
+  color: var(--mip-muted);
+  font-size: var(--mip-text-xs);
+  font-weight: 500;
+  line-height: 1.45;
+  word-break: keep-all;
 }
 .all-zero-banner {
   margin: 0;
@@ -490,6 +523,10 @@ svg { display: block; }
 .guest-form { display: flex; gap: 8px; flex-wrap: wrap; }
 .guest-form .ui-field { flex: 1; min-width: 140px; }
 .guest-form input { min-width: 0; width: 100%; }
+.guestbook-hint {
+  max-width: 36rem;
+  margin-top: var(--mip-space-3);
+}
 .build-card {
   display: grid;
   gap: 4px;

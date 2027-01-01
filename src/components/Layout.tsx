@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
 import { sourceUrl } from "@/lib/source";
@@ -103,11 +103,34 @@ export function Layout() {
           <p className="footer-privacy">
             {FOOTER_PRIVACY.storage} {FOOTER_PRIVACY.deletion}{" "}
             <a href={CONTACT.href} rel="noreferrer">
-              {CONTACT.label}
+              {CONTACT.deletionLabel}
             </a>
             로 남겨 주세요.
           </p>
           <ResultsXNote className="footer-results-x" />
+          <div className="footer-contact">
+            <p className="footer-contact-label">{CONTACT.label}</p>
+            <ul className="footer-contact-channels">
+              <li>
+                <Link to={CONTACT.guestbook.href}>{CONTACT.guestbook.label}</Link>
+              </li>
+              <li>
+                <a href={CONTACT.xDm.href} target="_blank" rel="noopener noreferrer">
+                  {CONTACT.xDm.label}
+                </a>
+              </li>
+              <li>
+                <a href={CONTACT.threadsDm.href} target="_blank" rel="noopener noreferrer">
+                  {CONTACT.threadsDm.label}
+                </a>
+              </li>
+              <li>
+                <a href={CONTACT.href} target="_blank" rel="noopener noreferrer">
+                  {CONTACT.deletionLead} {CONTACT.deletionLabel}
+                </a>
+              </li>
+            </ul>
+          </div>
           <p className="footer-source">
             <a href={repo} rel="noreferrer">
               GitHub에서 코드 보기

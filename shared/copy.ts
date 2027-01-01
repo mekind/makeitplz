@@ -18,15 +18,40 @@ import {
 
 export const DEFAULT_SOURCE_URL = "https://github.com/mekind/makeitplz";
 
-/** 삭제 요청·문의 창구. GitHub Issues 링크를 바꿨거나 이메일로 바꾸려면 여기를 수정하세요. */
+/** 의견·문의 창구. GitHub Issues 링크를 바꿨거나 채널을 바꾸려면 여기를 수정하세요. */
 export const CONTACT = {
   kind: "github-issues" as const,
   href: "https://github.com/mekind/makeitplz/issues",
-  label: "GitHub Issues",
+  label: "의견·문의",
+  guestbook: {
+    label: "방명록",
+    href: "/gallery/w00-guestbook",
+  },
+  xDm: {
+    label: "X DM @makeitplzsite",
+    href: "https://x.com/makeitplzsite",
+  },
+  threadsDm: {
+    label: "Threads DM @makeitplzsite",
+    href: "https://www.threads.net/@makeitplzsite",
+  },
+  /** 삭제·정정 요청용. 링크는 href와 동일합니다. */
+  deletionLead: "삭제 요청:",
+  deletionLabel: "GitHub Issues",
+} as const;
+
+/** 방명록 입력 안내. requireApproval 에 따라 공개 안내를 붙입니다. */
+export const GUESTBOOK_HINT = {
+  off: "사이트 의견이나 불편한 점도 한 줄로 남겨 주세요.",
+  on: "사이트 의견이나 불편한 점도 남겨 주세요. 확인 후 공개돼요.",
 } as const;
 
 export const PLAZA_LEDE =
   "기능을 제안하고 투표해 주세요. 표를 가장 많이 받은 기능은 AI 봇이 만들어 다음 주에 추가합니다.";
+
+/** 1회차 주제 아래 안내. 회차마다 themes.ts 의 nextNote 로 갈아끼웁니다. */
+export const ROUND_1_THEME_NEXT_NOTE =
+  "회차가 갈수록 더 큰 기능을 받아요. 2회차 주제는 1/9에 공개해요.";
 
 /** 사이트·공유 카드 기본 설명. */
 export const SITE_DESCRIPTION =

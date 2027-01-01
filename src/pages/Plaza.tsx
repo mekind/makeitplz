@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { OPERATOR_LABEL, PLAZA_LEDE, PROPOSAL_APPROVAL_COPY } from "@shared/copy";
-import { roundTheme } from "@shared/themes";
+import { roundTheme, roundThemeNextNote } from "@shared/themes";
 import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch, launchRoundNumber } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
@@ -291,7 +291,13 @@ export function Plaza() {
   const showLead = (filter === "all" || filter === "voting") && sort === "votes";
   const scheduleNow = data.week.voteOpen ? "week" : data.buildPhase === "shipped" ? "ship" : "deadline";
   const roundNumber = launchRoundNumber(home.submission.weekId) ?? launchRoundNumber(home.week.id) ?? 1;
-  const theme = roundTheme(home.week.id) ?? (prelaunch ? roundTheme(home.submission.weekId) : null);
+  const themeWeekId = roundTheme(home.week.id)
+    ? home.week.id
+    : prelaunch && roundTheme(home.submission.weekId)
+      ? home.submission.weekId
+      : null;
+  const theme = themeWeekId ? roundTheme(themeWeekId) : null;
+  const themeNextNote = themeWeekId ? roundThemeNextNote(themeWeekId) : null;
   const approvalHelper = home.settings.requireApproval ? PROPOSAL_APPROVAL_COPY.on : PROPOSAL_APPROVAL_COPY.off;
   const entryCopy = prelaunch
     ? "미리 남겨 둘 수 있어요."
@@ -393,6 +399,7 @@ export function Plaza() {
       <section className="plaza-hero">
         <StatusLine week={home.week} buildPhase={home.buildPhase} />
         {theme ? <p className="round-theme">이번 회차 주제: {theme}</p> : null}
+        {themeNextNote ? <p className="round-theme-next">{themeNextNote}</p> : null}
         <h1 className="hero-title">
           이 사이트, <em>다음엔 뭘 붙일까요?</em>
         </h1>
