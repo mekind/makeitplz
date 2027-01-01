@@ -37,8 +37,8 @@ export const SITE_HEADLINE = "이 사이트, 다음엔 뭘 붙일까요?";
 
 export const SITE_TITLE = `MakeItPlz 만들어주세요 | ${SITE_HEADLINE}`;
 
-/** 정적·동적 OG 이미지가 아직 v1일 때 쓰는 경로. v2 파일이 준비되면 여기만 바꾸면 됩니다. */
-export const DEFAULT_OG_IMAGE_PATH = "/og/og-light.png";
+/** 정적·동적 OG 기본 이미지. 공유 페이지·index.html 이 경로를 씁니다. */
+export const DEFAULT_OG_IMAGE_PATH = "/og/og-light-v2.png";
 
 /** CONTACT_EMAIL 로 바꾸고 싶을 때 예: kind: "email", href: "mailto:you@example.com", label: "you@example.com" */
 export type ContactConfig = typeof CONTACT;

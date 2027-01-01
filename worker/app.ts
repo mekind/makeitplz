@@ -148,7 +148,7 @@ app.post("/api/ref", async (c) => {
   return c.body(null, 204);
 });
 
-// TODO: SVG OG is unused by share crawlers (X/KakaoTalk need PNG). Share pages use /og/og-light.png.
+// TODO: SVG OG is unused by share crawlers (X/KakaoTalk need PNG). Share pages use DEFAULT_OG_IMAGE_PATH (/og/og-light-v2.png).
 app.get("/api/og/:id", async (c) => {
   const rows = await getDb(c.env.DB)
     .select()

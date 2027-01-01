@@ -757,13 +757,14 @@ html[data-input-focus="1"] .pixel-roam {
   }
   .plaza-hero .rules-summary {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     min-width: 0;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
     color: var(--mip-ink-2);
     font-size: 13.5px;
     font-weight: 600;
+    line-height: 1.35;
   }
   .guest-form { flex-direction: column; }
   .guest-form .btn, .guest-form .ui-btn { width: 100%; }
