@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
-import { OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
-import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch } from "@shared/week";
+import { Link } from "react-router-dom";
+import { OPERATOR_LABEL, PLAZA_LEDE, PROPOSAL_APPROVAL_COPY } from "@shared/copy";
+import { roundTheme } from "@shared/themes";
+import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch, launchRoundNumber } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
-import { leadingVoteIds, splitPlazaCandidates } from "@/lib/plazaList";
+import { writeOwnerToken } from "@/lib/ownerToken";
+import { isAllZeroRound, leadingVoteIds, plazaBoardLists, splitPlazaCandidates } from "@/lib/plazaList";
 import { useToast } from "@/lib/toast";
 import { getTurnstileToken } from "@/lib/turnstile";
 import { RulesBanner } from "@/components/RulesBanner";
@@ -68,6 +71,7 @@ export function Plaza() {
   const [reporting, setReporting] = useState<string | null>(null);
   const [seedsOpen, setSeedsOpen] = useState(false);
   const [pendingShareNotice, setPendingShareNotice] = useState(false);
+  const [submittedProposalId, setSubmittedProposalId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const highlight = new URLSearchParams(window.location.search).get("highlight");
 
@@ -131,7 +135,12 @@ export function Plaza() {
     setPending(true);
     try {
       const turnstileToken = await getTurnstileToken(home.turnstileSiteKey);
-      const created = await api<{ pending: boolean; queued: boolean; proposal?: ProposalView }>("/api/proposals", {
+      const created = await api<{
+        pending: boolean;
+        queued: boolean;
+        proposal?: ProposalView;
+        ownerToken?: string;
+      }>("/api/proposals", {
         method: "POST",
         body: JSON.stringify({ title, detail, proposerName: name, turnstileToken }),
       });
@@ -140,9 +149,16 @@ export function Plaza() {
       setName("");
       setFormExtra(false);
       setMobileFormOpen(false);
+      if (created.proposal?.id && created.ownerToken) {
+        writeOwnerToken(created.proposal.id, created.ownerToken);
+        setSubmittedProposalId(created.proposal.id);
+      } else {
+        setSubmittedProposalId(created.proposal?.id ?? null);
+      }
+      const approvalCopy = home.settings.requireApproval ? PROPOSAL_APPROVAL_COPY.on : PROPOSAL_APPROVAL_COPY.off;
       if (created.pending) {
         setPendingShareNotice(true);
-        toast("접수했어요. 검토 후 광장에 공개돼요.");
+        toast(approvalCopy);
       } else if (created.proposal) {
         setPendingShareNotice(false);
         if (!created.queued) {
@@ -155,7 +171,7 @@ export function Plaza() {
               : current,
           );
         }
-        const base = created.queued ? "다음 회차 광장에 올려 둘게요." : "광장에 올라갔어요.";
+        const base = created.queued ? "다음 회차 광장에 올려 둘게요." : approvalCopy;
         const url = `${window.location.origin}/p/${created.proposal.id}`;
         try {
           await navigator.clipboard.writeText(url);
@@ -165,7 +181,7 @@ export function Plaza() {
         }
       } else {
         setPendingShareNotice(false);
-        toast(created.queued ? "다음 회차 광장에 올려 둘게요." : "광장에 올라갔어요.");
+        toast(created.queued ? "다음 회차 광장에 올려 둘게요." : approvalCopy);
       }
       void load().catch(() => {
         /* keep optimistic row if refetch fails */
@@ -209,14 +225,14 @@ export function Plaza() {
         else next.delete(proposal.id);
         return next;
       });
-      setHome((current) =>
-        current
-          ? {
-              ...current,
-              proposals: current.proposals.map((item) => (item.id === proposal.id ? { ...item, voteCount: result.voteCount } : item)),
-            }
-          : current,
-      );
+      const nextHome = await api<HomeResponse>("/api/home");
+      setHome(nextHome);
+      if (result.voted) {
+        const ranked = sortProposals(nextHome.proposals, "votes");
+        const rank = ranked.findIndex((item) => item.id === proposal.id) + 1;
+        const voteCount = ranked.find((item) => item.id === proposal.id)?.voteCount ?? result.voteCount;
+        if (rank > 0) toast(`지금 ${rank}위 · ${voteCount}표`);
+      }
     } catch (reason) {
       toast(explainApiError(reason, "투표하지 못했어요."));
       await load();
@@ -274,6 +290,18 @@ export function Plaza() {
   const leadTied = leaders.size > 1;
   const showLead = (filter === "all" || filter === "voting") && sort === "votes";
   const scheduleNow = data.week.voteOpen ? "week" : data.buildPhase === "shipped" ? "ship" : "deadline";
+  const roundNumber = launchRoundNumber(home.submission.weekId) ?? launchRoundNumber(home.week.id) ?? 1;
+  const theme = roundTheme(home.week.id) ?? (prelaunch ? roundTheme(home.submission.weekId) : null);
+  const approvalHelper = home.settings.requireApproval ? PROPOSAL_APPROVAL_COPY.on : PROPOSAL_APPROVAL_COPY.off;
+  const entryCopy = prelaunch
+    ? "미리 남겨 둘 수 있어요."
+    : !home.week.voteOpen && !home.settings.writesFrozen
+      ? "다음 회차에 올라가요."
+      : "한 줄로 남겨 주세요.";
+  const entryCta = home.settings.writesFrozen ? "안내 보기" : `${roundNumber}회차에 제안하기`;
+  const allZeroVotes = isAllZeroRound(active);
+  const { boardPrimary, boardMoreSeeds } = plazaBoardLists(primary, moreSeeds, allZeroVotes);
+  const titlePlaceholder = theme ? `이번 회차 주제: ${theme}` : "이번 회차에 뭐가 있으면 좋겠어요?";
 
   function freezeNotes() {
     return (
@@ -289,13 +317,24 @@ export function Plaza() {
   }
 
   function pendingBlock() {
-    if (!pendingShareNotice) return null;
+    if (!pendingShareNotice && !submittedProposalId) return null;
     return (
       <div className="pending-share-notice" role="status">
-        <p>검토 후 광장에 공개돼요. 승인되면 제안 링크를 공유할 수 있어요.</p>
-        <Button variant="ghost" type="button" onClick={() => void onShareSite()}>
-          사이트 링크 공유
-        </Button>
+        <p>
+          {pendingShareNotice
+            ? `${PROPOSAL_APPROVAL_COPY.on}. 승인되면 제안 링크를 공유할 수 있어요.`
+            : PROPOSAL_APPROVAL_COPY.off}
+        </p>
+        {submittedProposalId ? (
+          <Link className="ui-btn ui-btn--soft" to={`/p/${submittedProposalId}`}>
+            내 제안 확인
+          </Link>
+        ) : null}
+        {pendingShareNotice ? (
+          <Button variant="ghost" type="button" onClick={() => void onShareSite()}>
+            사이트 링크 공유
+          </Button>
+        ) : null}
       </div>
     );
   }
@@ -309,7 +348,7 @@ export function Plaza() {
         onChange={(event) => setTitle(event.target.value)}
         maxLength={40}
         required
-        placeholder="이번 회차에 뭐가 있으면 좋겠어요?"
+        placeholder={titlePlaceholder}
         disabled={home.settings.writesFrozen || pending}
       />
       {formExtra ? (
@@ -339,6 +378,7 @@ export function Plaza() {
       <Button variant="primary" type="submit" disabled={home.settings.writesFrozen || pending}>
         {pending ? "올리는 중" : "이거 만들어주세요"}
       </Button>
+      {theme ? <p className="note form-theme-hint">이번 회차 주제: {theme}</p> : null}
       {home.turnstileSiteKey ? <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p> : null}
       {formError ? (
         <p className="form-error" role="alert">
@@ -348,23 +388,11 @@ export function Plaza() {
     </>
   );
 
-  const entryCopy = prelaunch
-    ? "1회차 광장에 미리 남겨 둘 수 있어요."
-    : !home.week.voteOpen && !home.settings.writesFrozen
-      ? "투표는 마감됐어요. 남기면 다음 회차 광장에 올라가요."
-      : "이번 회차에 뭐가 있으면 좋겠어요?";
-  const entryCta = home.settings.writesFrozen
-    ? "안내 보기"
-    : prelaunch
-      ? "1회차에 남기기"
-      : !home.week.voteOpen
-        ? "다음 회차에 남기기"
-        : "제안하기";
-
   return (
     <div className="plaza-layout">
       <section className="plaza-hero">
         <StatusLine week={home.week} buildPhase={home.buildPhase} />
+        {theme ? <p className="round-theme">이번 회차 주제: {theme}</p> : null}
         <h1 className="hero-title">
           이 사이트, <em>다음엔 뭘 붙일까요?</em>
         </h1>
@@ -389,7 +417,7 @@ export function Plaza() {
           {mobileFormOpen ? (
             <form className="propose-mobile" onSubmit={(event) => void onSubmit(event)}>
               {formFields(titleInputRef)}
-              {home.settings.requireApproval ? <p className="note">지금은 확인 후 공개돼요.</p> : null}
+              <p className="note">{approvalHelper}</p>
               <button type="button" className="ui-btn ui-btn--soft" onClick={() => setMobileFormOpen(false)}>
                 접기
               </button>
@@ -416,6 +444,12 @@ export function Plaza() {
           </Segmented>
         </BoardHead>
 
+        {allZeroVotes && filter !== "impossible" ? (
+          <p className="all-zero-banner" role="status">
+            아직 모두 0표예요. 첫 표를 골라 주세요!
+          </p>
+        ) : null}
+
         <Tabs label="상태">
           {FILTERS.map((item) => (
             <Tab key={item.id} active={filter === item.id} onClick={() => setFilter(item.id)}>
@@ -426,8 +460,8 @@ export function Plaza() {
 
         {filter !== "impossible" ? (
           <div className="board-rows">
-            {primary.length === 0 && moreSeeds.length === 0 ? <EmptyState>아직 이 상태의 제안이 없어요.</EmptyState> : null}
-            {primary.map((proposal, index) => (
+            {boardPrimary.length === 0 && boardMoreSeeds.length === 0 ? <EmptyState>아직 이 상태의 제안이 없어요.</EmptyState> : null}
+            {boardPrimary.map((proposal, index) => (
               <ProposalCard
                 key={proposal.id}
                 proposal={proposal}
@@ -450,18 +484,18 @@ export function Plaza() {
         ) : null}
 
         <BoardFoot>
-          {moreSeeds.length > 0 && filter !== "impossible" ? (
+          {boardMoreSeeds.length > 0 && filter !== "impossible" ? (
             <details open={seedsOpen} onToggle={(event) => setSeedsOpen((event.target as HTMLDetailsElement).open)}>
               <summary>
-                <span>운영자 예시 {moreSeeds.length}개 더 보기</span>
+                <span>운영자 예시 {boardMoreSeeds.length}개 더 보기</span>
                 <IconChevronDown />
               </summary>
               <div className="board-rows">
-                {moreSeeds.map((proposal, index) => (
+                {boardMoreSeeds.map((proposal, index) => (
                   <ProposalCard
                     key={proposal.id}
                     proposal={proposal}
-                    rank={primary.length + index + 1}
+                    rank={boardPrimary.length + index + 1}
                     showRank={sort === "votes"}
                     voted={votes.has(proposal.id)}
                     lead={showLead && leaders.has(proposal.id)}
@@ -516,11 +550,7 @@ export function Plaza() {
         <Panel>
           <form className="propose" onSubmit={(event) => void onSubmit(event)}>
             <h2>기능 제안하기</h2>
-            <p className="sub">
-              {home.settings.requireApproval
-                ? "한 줄이면 충분해요. 확인 후 광장에 공개돼요."
-                : "한 줄이면 충분해요. 로그인 없이 바로 올라가요."}
-            </p>
+            <p className="sub">한 줄이면 충분해요. {approvalHelper}</p>
             {(home.settings.writesFrozen || (!prelaunch && !home.week.voteOpen && !home.settings.writesFrozen)) && (
               <div className="plaza-notices" aria-live="polite">
                 {freezeNotes()}

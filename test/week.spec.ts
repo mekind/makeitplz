@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { isOperatorOrigin, isOperatorProposalId, PLAZA_RULES, shareDescription } from "../shared/copy";
+import {
+  isOperatorOrigin,
+  isOperatorProposalId,
+  PLAZA_RULES,
+  PROPOSAL_APPROVAL_COPY,
+  shareDescription,
+} from "../shared/copy";
+import { ROUND_THEMES, roundTheme } from "../shared/themes";
 import { buildCardHeadline } from "../shared/buildCard";
 import {
   currentWeek,
   formatKstMdDowTime,
   formatWeekLabelKo,
   isPreLaunch,
+  launchRoundNumber,
   preLaunchStatusText,
   preLaunchVoteMessage,
   SCHEDULE,
@@ -176,6 +184,8 @@ describe("KST week clock", () => {
     expect(PLAZA_RULES.bullets[1]).toContain("KST");
     expect(PLAZA_RULES.bullets[4]).toContain("스킵 회차");
     expect(PLAZA_RULES.bullets[4]).toContain("KST");
+    expect(PLAZA_RULES.bullets[5]).toContain("2표 이내");
+    expect(PLAZA_RULES.bullets[5]).toContain("그 이유를 공개");
     expect(PLAZA_RULES.bullets[5]).toContain("그 회차는");
   });
 
@@ -191,6 +201,7 @@ describe("KST week clock", () => {
       delayed: false,
       excludedWinner: { id: "a", title: "원래 1등", reason: "time" as const, reasonLabel: "규모", comment: "어려움" },
       fallback: "building" as const,
+      pickReason: null,
     };
     expect(buildCardHeadline({ ...base, phase: "shipped" }, Date.parse("2027-01-12T03:00:00.000Z"), "2027-01-11")).toBe(
       "지난 회차 1등 공개됨",
@@ -211,5 +222,15 @@ describe("KST week clock", () => {
     expect(formatWeekLabelKo("2027-01-04")).toBe("1/2–1/8");
     expect(formatWeekLabelKo("2027.01.04 주")).toBe("1/2–1/8");
     expect(formatWeekLabelKo("2026-12-28")).toBe("12월 28일 주");
+  });
+
+  it("locks approval helper copy and round-1 theme", () => {
+    expect(PROPOSAL_APPROVAL_COPY.on).toBe("확인 후 광장에 공개돼요");
+    expect(PROPOSAL_APPROVAL_COPY.off).toBe("바로 광장에 올라가요");
+    expect(ROUND_THEMES["2027-01-04"]).toBe("쓸모없지만 웃긴 작은 기능");
+    expect(roundTheme("2027-01-04")).toBe("쓸모없지만 웃긴 작은 기능");
+    expect(roundTheme("2027-01-11")).toBeNull();
+    expect(launchRoundNumber("2027-01-04")).toBe(1);
+    expect(launchRoundNumber("2027-01-11")).toBe(2);
   });
 });

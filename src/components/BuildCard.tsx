@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { buildCardHeadline } from "@shared/buildCard";
 import type { PreviousBuildView } from "@shared/types";
+import { ResultsXNote } from "@/components/ResultsXNote";
 
 export function BuildCard({ build, currentWeekId }: { build: PreviousBuildView; currentWeekId: string }) {
   const now = Date.now();
@@ -19,12 +20,14 @@ export function BuildCard({ build, currentWeekId }: { build: PreviousBuildView; 
           <p className="build-card-title">{title}</p>
         )
       ) : null}
+      {build.pickReason ? <p className="build-card-pick-reason">선정 이유: {build.pickReason}</p> : null}
       {build.excludedWinner ? (
         <p className="build-card-reason">
           제외: {build.excludedWinner.title}
           {reasonParts.length > 0 ? ` · ${reasonParts.join(" · ")}` : ""}
         </p>
       ) : null}
+      <ResultsXNote className="build-card-results-x" />
     </aside>
   );
 }

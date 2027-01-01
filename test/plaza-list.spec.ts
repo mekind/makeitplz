@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FEATURED_LAUNCH_CANDIDATE_IDS } from "../shared/copy";
 import type { ProposalView } from "../shared/types";
-import { leadingVoteIds, splitPlazaCandidates } from "../src/lib/plazaList";
+import { isAllZeroRound, leadingVoteIds, plazaBoardLists, splitPlazaCandidates } from "../src/lib/plazaList";
 
 function proposal(partial: Partial<ProposalView> & Pick<ProposalView, "id" | "title">): ProposalView {
   return {
@@ -87,5 +87,23 @@ describe("leadingVoteIds", () => {
 
   it("returns empty when everyone has zero votes", () => {
     expect(leadingVoteIds([proposal({ id: "a", title: "A", voteCount: 0 })])).toEqual(new Set());
+  });
+});
+
+describe("all-zero plaza expansion", () => {
+  it("detects an all-zero round and unfolds moreSeeds into the primary list", () => {
+    const zero = [
+      proposal({ id: "a", title: "A", voteCount: 0 }),
+      proposal({ id: "seed-candidate-other", title: "시드", voteCount: 0, operatorMade: true }),
+    ];
+    expect(isAllZeroRound(zero)).toBe(true);
+    expect(isAllZeroRound([proposal({ id: "a", title: "A", voteCount: 1 })])).toBe(false);
+    expect(isAllZeroRound([])).toBe(false);
+
+    const { primary, moreSeeds } = splitPlazaCandidates(zero, "votes");
+    const expanded = plazaBoardLists(primary, moreSeeds, true);
+    expect(expanded.boardMoreSeeds).toEqual([]);
+    expect(expanded.boardPrimary.map((item) => item.id).sort()).toEqual(["a", "seed-candidate-other"]);
+    expect(plazaBoardLists(primary, moreSeeds, false)).toEqual({ boardPrimary: primary, boardMoreSeeds: moreSeeds });
   });
 });

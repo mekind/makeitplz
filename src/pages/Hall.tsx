@@ -71,6 +71,7 @@ export function Hall() {
                         </>
                       )}
                     </p>
+                    {entry.pickReason ? <p className="note">선정 이유: {entry.pickReason}</p> : null}
                     {entry.featureId ? <Link to={`/gallery/${entry.featureId}`}>박물관에서 열기</Link> : null}
                   </article>
                 </li>

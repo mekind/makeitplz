@@ -126,6 +126,8 @@ export interface PreviousBuildView {
   excludedWinner: ExcludedWinnerView | null;
   /** building: 차순위 제작 중. choosing: 운영자가 다음 순위를 고르는 중. */
   fallback: "building" | "choosing" | null;
+  /** Operator public reason when resolving a close/tie pick. */
+  pickReason: string | null;
 }
 
 export interface HomeResponse {
@@ -180,6 +182,8 @@ export interface HallEntry {
   category: FeatureCategory | null;
   /** 시드·런칭 후보 등 운영자가 넣은 기록. */
   operatorMade: boolean;
+  /** Operator public reason when this round was a close/tie pick. */
+  pickReason: string | null;
 }
 
 export function isImpossibleReason(value: unknown): value is ImpossibleReasonId {

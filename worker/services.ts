@@ -34,6 +34,7 @@ import {
 import type { AppDb } from "./db/client";
 import { getDb } from "./db/client";
 import { adminAudit, guestbook, proposals, reports, settings, votes, weeks } from "./db/schema";
+import { sha256, timingSafeEqualText } from "./crypto";
 import type { MakeItPlzEnv } from "./env";
 import { HttpError, withStep } from "./http";
 import { LAUNCH_CANDIDATES, WEEK0, WEEK0_FEATURES } from "./seed/data";
@@ -45,6 +46,10 @@ const HOME_LIMIT = 50;
 const HALL_LIMIT = 100;
 /** Shared networks (NAT/office) may share an IP; soft cap per proposal. */
 export const VOTES_PER_IP_PER_PROPOSAL = 3;
+/** Inclusive vote gap between 1st and 2nd that triggers operator pick (with public reason). */
+export const CLOSE_MARGIN = 2;
+/** Header carrying the one-time owner token for pending self-view. */
+export const OWNER_TOKEN_HEADER = "x-proposal-owner-token";
 
 const NOT_FOUND_PROPOSAL = { status: 404 as const, message: "제안을 찾지 못했어요.", code: "not_found" };
 
@@ -175,8 +180,9 @@ export type RolloverDecision<T extends RolloverRow> =
  * Decide how a week should close.
  * - Existing winner status wins (operator already chose / override).
  * - All-zero field → no winner, no carry.
- * - Unique top vote count (>0) → that candidate wins.
- * - Two or more share the top vote count (>0) → pending tie; do not finalize.
+ * - Clear 1st (gap to 2nd > CLOSE_MARGIN) with topVotes > 0 → that candidate wins.
+ * - Exact tie or 1st/2nd within CLOSE_MARGIN (inclusive) → pending operator pick;
+ *   candidates are everyone within CLOSE_MARGIN of 1st.
  */
 export function selectRolloverDecision<T extends RolloverRow>(rows: T[]): RolloverDecision<T> {
   const ranked = rows
@@ -190,8 +196,12 @@ export function selectRolloverDecision<T extends RolloverRow>(rows: T[]): Rollov
   const topVotes = ranked.reduce((max, row) => Math.max(max, row.voteCount), 0);
   if (topVotes <= 0) return { kind: "none", ranked };
 
-  const tied = ranked.filter((row) => row.voteCount === topVotes);
-  if (tied.length === 1) return { kind: "winner", ranked, winner: tied[0]! };
+  const secondVotes = ranked.length > 1 ? ranked[1]!.voteCount : undefined;
+  if (secondVotes === undefined || topVotes - secondVotes > CLOSE_MARGIN) {
+    return { kind: "winner", ranked, winner: ranked[0]! };
+  }
+
+  const tied = ranked.filter((row) => row.voteCount >= topVotes - CLOSE_MARGIN);
   return { kind: "tie", ranked, tied, topVotes };
 }
 
@@ -564,6 +574,7 @@ async function snapshotWeekBuild(db: AppDb, weekId: string, now: Date): Promise<
     delayed,
     excludedWinner,
     fallback,
+    pickReason: featured?.pickReason ?? null,
   };
 }
 
@@ -667,6 +678,12 @@ export function resolvePlazaBuildPhase(
   return "no_winner";
 }
 
+function randomOwnerToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export async function createProposal(
   env: MakeItPlzEnv,
   input: { title: string; detail: string; proposerName: string },
@@ -680,6 +697,8 @@ export async function createProposal(
   const status = prefs.requireApproval ? "pending" : "voting";
   const id = crypto.randomUUID();
   const createdAt = now.toISOString();
+  const ownerToken = randomOwnerToken();
+  const ownerTokenHash = await sha256(ownerToken);
   try {
     await db.insert(proposals).values({
       id,
@@ -694,6 +713,7 @@ export async function createProposal(
       reportCount: 0,
       createdAt,
       approvedAt: status === "voting" ? createdAt : null,
+      ownerTokenHash,
     });
   } catch (error) {
     if (isUniqueConflict(error)) throw new HttpError(409, "이번 주에 같은 제목이 이미 있어요.", "duplicate_title");
@@ -704,6 +724,29 @@ export async function createProposal(
     proposal: toPublic(row),
     pending: status === "pending",
     queued: target.id !== currentWeek(now).id,
+    ownerToken,
+  };
+}
+
+/**
+ * Owner-only pending (or later) self-view. Missing id, wrong/missing token, and
+ * proposals without a stored hash all return the same public 404.
+ */
+export async function readOwnedProposal(env: MakeItPlzEnv, id: string, ownerToken: string | null) {
+  const db = getDb(env.DB);
+  const notFound = () => {
+    throw new HttpError(NOT_FOUND_PROPOSAL.status, NOT_FOUND_PROPOSAL.message, NOT_FOUND_PROPOSAL.code);
+  };
+  if (!ownerToken) notFound();
+  const rows = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
+  const row = rows[0];
+  if (!row || !row.ownerTokenHash) notFound();
+  const providedHash = await sha256(ownerToken!);
+  if (!timingSafeEqualText(providedHash, row!.ownerTokenHash!)) notFound();
+  return {
+    id: row!.id,
+    title: row!.title,
+    status: asStatus(row!.status),
   };
 }
 
@@ -822,6 +865,7 @@ export async function listHall(env: MakeItPlzEnv): Promise<HallEntry[]> {
     featureId: proposal.featureId,
     category: asCategory(proposal.category),
     operatorMade: operatorMadeFromMap(proposal, ancestry),
+    pickReason: proposal.pickReason ?? null,
   }));
 }
 
@@ -917,7 +961,12 @@ export async function markImpossible(env: MakeItPlzEnv, id: string, reason: Impo
   return toAdminResolved(db, id);
 }
 
-export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()) {
+export async function markWinner(
+  env: MakeItPlzEnv,
+  id: string,
+  input: { pickReason?: string | null } = {},
+  now = new Date(),
+) {
   const db = getDb(env.DB);
   const proposal = await mustProposal(db, id);
   if (proposal.status === "impossible" || proposal.status === "blinded" || proposal.status === "shipped" || proposal.status === "pending") {
@@ -927,11 +976,25 @@ export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()
   const weekRows = await db.select().from(weeks).where(eq(weeks.id, proposal.weekId)).limit(1);
   const week = weekRows[0];
   const deadline = week ? derivedVoteDeadlineAt(week.id, week.voteDeadlineAt) : null;
+  let requiresReason = false;
   if (week && week.carryProcessed === 0 && deadline && now.getTime() > Date.parse(deadline)) {
     const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
     const decision = selectRolloverDecision(rows);
-    if (decision.kind === "tie" && !decision.tied.some((row) => row.id === id)) {
-      throw new HttpError(409, "동점 후보 중에서만 고를 수 있어요.", "tie_only");
+    if (decision.kind === "tie") {
+      requiresReason = true;
+      if (!decision.tied.some((row) => row.id === id)) {
+        throw new HttpError(409, "동점 후보 중에서만 고를 수 있어요.", "tie_only");
+      }
+    }
+  }
+
+  const pickReason = (input.pickReason ?? "").trim();
+  if (requiresReason) {
+    if (pickReason.length < 2) {
+      throw new HttpError(400, "고른 이유를 짧게 적어 주세요.", "reason_required");
+    }
+    if (pickReason.length > 80) {
+      throw new HttpError(400, "이유는 80자 이하로 적어 주세요.", "reason_too_long");
     }
   }
 
@@ -940,8 +1003,14 @@ export async function markWinner(env: MakeItPlzEnv, id: string, now = new Date()
   }
 
   await db.update(proposals).set({ status: "voting" }).where(and(eq(proposals.weekId, proposal.weekId), eq(proposals.status, "winner")));
-  await db.update(proposals).set({ status: "winner" }).where(eq(proposals.id, id));
-  await audit(db, "winner", id, proposal.title);
+  await db
+    .update(proposals)
+    .set({
+      status: "winner",
+      pickReason: requiresReason ? pickReason : proposal.pickReason,
+    })
+    .where(eq(proposals.id, id));
+  await audit(db, "winner", id, requiresReason ? `${proposal.title} · ${pickReason}` : proposal.title);
 
   // Resolving a pending tie (or any past-deadline unprocessed week) completes carry in the same step.
   if (week && week.carryProcessed === 0 && deadline && now.getTime() > Date.parse(deadline)) {
