@@ -1,7 +1,7 @@
 {
   "name": "MakeItPlz",
   "short_name": "MakeItPlz",
-  "description": "말만 해요. 일요일에 만들어요.",
+  "description": "다음에 붙일 기능을 제안하고 투표해 주세요. 1등은 AI 봇이 만들어 다음 주에 추가합니다.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FAF8F4",

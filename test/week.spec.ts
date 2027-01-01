@@ -32,8 +32,8 @@ describe("operator origin and share copy", () => {
   });
 
   it("uses operator example share wording only for operatorMade", () => {
-    expect(shareDescription("운영자", true)).toBe("운영자가 올린 예시 후보예요. 말만 해요. 일요일에 만들어요.");
-    expect(shareDescription("운영자", false)).toBe("운영자 님이 만들어달라고 했어요. 말만 해요. 일요일에 만들어요.");
+    expect(shareDescription("운영자", true)).toBe("운영자가 올린 예시 후보예요. 1등은 AI 봇이 만들어 다음 주에 추가해요.");
+    expect(shareDescription("운영자", false)).toBe("운영자 님이 만들어달라고 했어요. 1등은 AI 봇이 만들어 다음 주에 추가해요.");
     expect(shareDescription("방문객", false)).toContain("방문객 님이 만들어달라고 했어요.");
   });
 });

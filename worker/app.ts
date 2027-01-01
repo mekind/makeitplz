@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { DEFAULT_OG_IMAGE_PATH } from "../shared/copy";
 import { parseReferralChannel } from "../shared/referral";
 import { isImpossibleReason } from "../shared/types";
 import { adminAccess } from "./access";
@@ -310,7 +311,7 @@ app.post("/api/admin/settings", async (c) => {
 export function renderSharePage(title: string, description: string, proposalId: string, origin: string): string {
   const pageUrl = `${origin}/p/${proposalId}`;
   // Static PNG — SVG from /api/og/:id does not render in X/KakaoTalk previews.
-  const image = `${origin}/og/og-light.png`;
+  const image = `${origin}${DEFAULT_OG_IMAGE_PATH}`;
   const target = `${origin}/?highlight=${encodeURIComponent(proposalId)}`;
   return `<!doctype html>
 <html lang="ko">

@@ -1089,7 +1089,7 @@ describe("operator carry badge lineage", () => {
     const entry = (hall.json?.entries as { proposalId: string; operatorMade: boolean }[]).find((item) => item.proposalId === toShip.id);
     expect(entry?.operatorMade).toBe(true);
 
-    expect(shareDescription("운영자", true)).toBe("운영자가 올린 예시 후보예요. 말만 해요. 일요일에 만들어요.");
+    expect(shareDescription("운영자", true)).toBe("운영자가 올린 예시 후보예요. 1등은 AI 봇이 만들어 다음 주에 추가해요.");
   });
 });
 

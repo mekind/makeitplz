@@ -349,15 +349,11 @@ export function Plaza() {
       <section className="plaza-hero">
         <StatusLine week={home.week} buildPhase={home.buildPhase} />
         <h1 className="hero-title">
-          말만 해요.
-          <br className="m-only" /> <em>일요일에 만들어요.</em>
+          이 사이트, <em>다음엔 뭘 붙일까요?</em>
         </h1>
         <p className="ui-lede">{PLAZA_LEDE}</p>
-      </section>
-
-      <div className="plaza-rules-mobile">
         <RulesBanner />
-      </div>
+      </section>
 
       {(home.settings.writesFrozen || (!home.week.voteOpen && !home.settings.writesFrozen)) && (
         <div className="plaza-notices plaza-notices-mobile" aria-live="polite">
@@ -539,8 +535,6 @@ export function Plaza() {
             </li>
           </ol>
         </Panel>
-
-        <RulesBanner />
       </aside>
     </div>
   );
