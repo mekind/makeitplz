@@ -4,8 +4,8 @@
   "description": "말만 해요. 일요일에 만들어요.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#FFF8EE",
-  "theme_color": "#FFF8EE",
+  "background_color": "#FAF8F4",
+  "theme_color": "#FAF8F4",
   "lang": "ko",
   "icons": [
     { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },

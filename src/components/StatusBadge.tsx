@@ -1,12 +1,18 @@
 import { reasonLabel, STATUS_LABEL, type ProposalView } from "@shared/types";
+import { Badge } from "@/ui";
 
-export function StatusBadge({ proposal, lead }: { proposal: ProposalView; lead?: boolean }) {
+/**
+ * "투표 중" badge is omitted — the plaza filter already communicates that state.
+ * Lead / carry / non-voting statuses still show.
+ */
+export function StatusBadge({ proposal, lead, tied }: { proposal: ProposalView; lead?: boolean; tied?: boolean }) {
   const reason = proposal.status === "impossible" ? reasonLabel(proposal.impossibleReason) : null;
+  const showStatus = proposal.status !== "voting";
   return (
-    <div className="badges">
-      {lead ? <span className="badge lead">현재 1위</span> : null}
-      {proposal.carryRank ? <span className="badge carry">🔥 지난주 {proposal.carryRank}위 이월</span> : null}
-      <span className={`badge ${proposal.status}`}>{reason ?? STATUS_LABEL[proposal.status]}</span>
-    </div>
+    <>
+      {lead ? <Badge tone="lead">{tied ? "공동 1위" : "현재 1위"}</Badge> : null}
+      {proposal.carryRank ? <Badge tone="carry">지난주 {proposal.carryRank}위 이월</Badge> : null}
+      {showStatus ? <Badge tone={proposal.status === "shipped" ? "shipped" : proposal.status === "winner" ? "winner" : "muted"}>{reason ?? STATUS_LABEL[proposal.status]}</Badge> : null}
+    </>
   );
 }

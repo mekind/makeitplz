@@ -63,13 +63,16 @@ export function Layout() {
       <header className="site-header">
         <div className="header-inner">
           <Logo />
-          <nav aria-label="주요">
-            <NavLink to="/" end>
-              광장
-            </NavLink>
-            <NavLink to="/gallery">박물관</NavLink>
-            <NavLink to="/hall">명예의 전당</NavLink>
-          </nav>
+          <div className="header-actions">
+            <nav className="site-nav" aria-label="주요">
+              <NavLink to="/" end>
+                광장
+              </NavLink>
+              <NavLink to="/gallery">박물관</NavLink>
+              <NavLink to="/hall">명예의 전당</NavLink>
+            </nav>
+            <LabSwitch />
+          </div>
         </div>
       </header>
       {safe ? (
@@ -116,7 +119,6 @@ export function Layout() {
       </footer>
       <PixelPet />
       <Sparkles />
-      <LabSwitch />
     </>
   );
 }

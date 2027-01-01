@@ -1,0 +1,19 @@
+---
+description: MakeItPlz visual design system — tokens and UI primitives
+globs:
+  - src/**/*.{tsx,ts,css}
+  - shared/**/*.ts
+alwaysApply: true
+---
+
+# Design system
+
+Follow `DESIGN.md` and `AGENTS.md`.
+
+- Colors/spacing/radius: only `src/styles/tokens.css` (`--mip-*`). No hardcoded `#hex` in `src/features/**` except `design-tokens:allow-hex` lines or `.canvas.` files.
+- Prefer `@/ui` primitives (`Button`, `Field`, `Badge`, `Board`, `Panel`, `Tabs`, `OverflowMenu`, `FeatureShell`, states).
+- Lime (`#C6F432` / `--mip-lead`) = lead/"현재 1위" by default. Allowed exceptions: lab switch ON in header, Sunday deploy accents, logo/OG.
+- Violet (`--mip-focus`) = focus/attention only. Orange = headline line 2, D-day, primary CTA, vote arrow.
+- Keep the lab switch in the header.
+- No dotted backgrounds, drop shadows, or pill-heavy chrome. Board radius 16, controls 10, badges 6.
+- New weekly feature: copy `src/features/_template/`, register in `registry.ts`, wrap with `FeatureShell`.

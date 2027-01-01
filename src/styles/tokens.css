@@ -1,0 +1,135 @@
+/**
+ * MakeItPlz design tokens — single source of truth.
+ * Self-contained: copy this file to reuse the look in another project.
+ * Prefer semantic names (bg, surface, ink, accent) over raw brand hex in UI code.
+ */
+
+:root {
+  /* Brand (fixed across themes) */
+  --mip-brand-orange: #ff5b2e;
+  --mip-brand-orange-word: #ee4a19;
+  --mip-brand-lime: #c6f432;
+  --mip-brand-violet: #6c4dff;
+
+  /* Semantic — light */
+  --mip-bg: #faf8f4;
+  --mip-surface: #ffffff;
+  --mip-surface-muted: #fcfbf8;
+  --mip-surface-soft: #f1eee8;
+  --mip-ink: #17151f;
+  --mip-ink-2: #4a453e;
+  --mip-muted: #756e64;
+  --mip-line: #e8e3da;
+  --mip-line-strong: #d6cfc3;
+  --mip-accent: var(--mip-brand-orange);
+  --mip-accent-ink: #c2410c;
+  --mip-accent-soft: #fff1eb;
+  --mip-lead: var(--mip-brand-lime);
+  --mip-focus: var(--mip-brand-violet);
+  --mip-live: #7cb518;
+  --mip-live-ring: rgba(124, 181, 24, 0.18);
+  --mip-on-accent: var(--mip-ink);
+  --mip-inverse: #f6f1e7;
+  --mip-inverse-ink: var(--mip-ink);
+
+  /* Type */
+  --mip-font: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", sans-serif;
+  --mip-display: "Space Grotesk", "Pretendard Variable", Pretendard, sans-serif;
+  --mip-mono: "JetBrains Mono", "Pretendard Variable", ui-monospace, monospace;
+
+  /* Type scale */
+  --mip-text-xs: 12px;
+  --mip-text-sm: 13px;
+  --mip-text-md: 14px;
+  --mip-text-base: 15px;
+  --mip-text-lg: 16px;
+  --mip-text-xl: 18px;
+  --mip-text-2xl: 22px;
+  --mip-text-hero-m: 30px;
+  --mip-text-hero-d: 40px;
+
+  /* Spacing */
+  --mip-space-1: 4px;
+  --mip-space-2: 6px;
+  --mip-space-3: 8px;
+  --mip-space-4: 10px;
+  --mip-space-5: 12px;
+  --mip-space-6: 14px;
+  --mip-space-7: 16px;
+  --mip-space-8: 18px;
+  --mip-space-9: 20px;
+  --mip-space-10: 24px;
+  --mip-space-11: 28px;
+  --mip-space-12: 32px;
+  --mip-space-13: 48px;
+  --mip-space-14: 64px;
+
+  /* Radius */
+  --mip-radius-badge: 6px;
+  --mip-radius-control: 10px;
+  --mip-radius-board: 16px;
+  --mip-radius-pill: 999px;
+
+  /* Layout */
+  --mip-page-max: 1080px;
+  --mip-sidebar: 320px;
+  --mip-header: 56px;
+  --mip-touch: 44px;
+  --mip-gutter: 16px;
+  --mip-break-desktop: 900px;
+
+  /* Compat aliases used by existing class names */
+  --orange: var(--mip-accent);
+  --orange-word: var(--mip-brand-orange-word);
+  --orange-ink: var(--mip-accent-ink);
+  --violet: var(--mip-focus);
+  --lime: var(--mip-lead);
+  --ink: var(--mip-ink);
+  --paper: var(--mip-bg);
+  --surface: var(--mip-surface);
+  --text: var(--mip-ink);
+  --muted: var(--mip-muted);
+  --border: var(--mip-line);
+  --font: var(--mip-font);
+  --display: var(--mip-display);
+  --mono: var(--mip-mono);
+  --header: var(--mip-header);
+  --touch: var(--mip-touch);
+
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  --mip-brand-orange-word: #ff7a52;
+  --mip-brand-violet: #8e78ff;
+
+  --mip-bg: #14121c;
+  --mip-surface: #1c1a26;
+  --mip-surface-muted: #181622;
+  --mip-surface-soft: #262334;
+  --mip-ink: #f6f1e7;
+  --mip-ink-2: #cfc6b8;
+  --mip-muted: #b7afa3;
+  --mip-line: #34304a;
+  --mip-line-strong: #4a4560;
+  --mip-accent: var(--mip-brand-orange);
+  --mip-accent-ink: #ff9a78;
+  --mip-accent-soft: color-mix(in srgb, var(--mip-brand-orange) 18%, var(--mip-surface));
+  --mip-lead: var(--mip-brand-lime);
+  --mip-focus: var(--mip-brand-violet);
+  --mip-live: #9fd63a;
+  --mip-live-ring: rgba(159, 214, 58, 0.22);
+  --mip-on-accent: #17151f;
+  --mip-inverse: #17151f;
+  --mip-inverse-ink: #f6f1e7;
+
+  --orange-word: var(--mip-brand-orange-word);
+  --violet: var(--mip-focus);
+  --paper: var(--mip-bg);
+  --surface: var(--mip-surface);
+  --text: var(--mip-ink);
+  --muted: var(--mip-muted);
+  --border: var(--mip-line);
+
+  color-scheme: dark;
+}

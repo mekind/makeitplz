@@ -19,7 +19,8 @@ export interface FeatureModule {
 }
 
 /**
- * 새 주말 기능은 src/features/wNN-이름/ 폴더를 만들고 이 배열에만 등록합니다.
+ * 새 주말 기능은 `src/features/_template/` 를 복사해 `src/features/wNN-이름/` 을 만들고
+ * 이 배열에만 등록합니다. UI는 `@/ui` + `DESIGN.md` 토큰을 따릅니다.
  * 코어 라우트는 lazy import 라서, 기능 하나가 깨져도 FeatureErrorBoundary 안에서만 멈춥니다.
  * ?safe=1 은 픽셀 펫·별가루·미드나잇 실험을 끕니다.
  */

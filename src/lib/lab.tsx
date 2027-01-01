@@ -54,7 +54,7 @@ export function LabProvider({ children }: { children: ReactNode }) {
     document.documentElement.setAttribute("data-theme", appliedTheme);
     document.documentElement.style.colorScheme = appliedTheme;
     const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (themeMeta) themeMeta.content = appliedTheme === "dark" ? "#14121C" : "#FFF8EE";
+    if (themeMeta) themeMeta.content = appliedTheme === "dark" ? "#14121C" : "#FAF8F4";
     const favicon = document.querySelector<HTMLLinkElement>("link[data-favicon]");
     if (favicon) favicon.href = appliedTheme === "dark" ? "/favicon-dark-32.png" : "/favicon-32.png";
     if (!safe) localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
