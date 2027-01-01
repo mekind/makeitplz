@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import { OPERATOR_LABEL } from "@shared/copy";
+import { filterOffFeatures, type FeatureRound } from "@shared/featureKit";
 import type { FeatureCategory } from "@shared/types";
 
 export interface FeatureModule {
@@ -15,6 +16,11 @@ export interface FeatureModule {
   /** 운영자가 런칭용으로 넣은 기능. */
   operatorMade: boolean;
   shippedAt: string;
+  /**
+   * 주간 기능 키트 회차. docs/FEATURE-KIT.md 참고.
+   * 1=브라우저만, 2=feature_kv, 3=가산 테이블, 4=외부 API/LLM 가드.
+   */
+  round?: FeatureRound;
   load: () => Promise<{ default: ComponentType }>;
 }
 
@@ -23,6 +29,7 @@ export interface FeatureModule {
  * 이 배열에만 등록합니다. UI는 `@/ui` + `DESIGN.md` 토큰을 따릅니다.
  * 코어 라우트는 lazy import 라서, 기능 하나가 깨져도 FeatureErrorBoundary 안에서만 멈춥니다.
  * ?safe=1 은 픽셀 펫·별가루·미드나잇 실험을 끕니다.
+ * 킬 스위치는 `FEATURE_SWITCH_IDS`, Round 2+ KV는 `worker/features/manifest.ts`에 키·연산을 선언합니다.
  */
 export const features: FeatureModule[] = [
   {
@@ -35,6 +42,7 @@ export const features: FeatureModule[] = [
     votes: 0,
     operatorMade: true,
     shippedAt: "2026-12-13T12:00:00.000Z",
+    round: 1,
     load: () => import("./w00-pomodoro/Pomodoro"),
   },
   {
@@ -47,6 +55,7 @@ export const features: FeatureModule[] = [
     votes: 0,
     operatorMade: true,
     shippedAt: "2026-12-13T12:00:00.000Z",
+    round: 1,
     load: () => import("./w00-pixel-pet/PixelPetFeature"),
   },
   {
@@ -59,10 +68,16 @@ export const features: FeatureModule[] = [
     votes: 0,
     operatorMade: true,
     shippedAt: "2026-12-13T12:00:00.000Z",
+    round: 2,
     load: () => import("./w00-guestbook/Guestbook"),
   },
 ];
 
 export function featureById(id: string | undefined): FeatureModule | undefined {
   return features.find((feature) => feature.id === id);
+}
+
+/** Drop features whose kill switch is on (`/api/f/status` → off). */
+export function featuresNotOff(offIds: readonly string[]): FeatureModule[] {
+  return filterOffFeatures(features, offIds);
 }

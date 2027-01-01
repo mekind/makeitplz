@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { isGlobalPixelPetVisible } from "@shared/featureKit";
+import { api } from "@/lib/api";
 import { useLab } from "@/lib/lab";
 
 export function PetSprite() {
@@ -21,6 +23,8 @@ export function PetSprite() {
 export function PixelPet() {
   const { pixelPet, safe } = useLab();
   const [reduce, setReduce] = useState(false);
+  const [offIds, setOffIds] = useState<string[]>([]);
+  const [statusState, setStatusState] = useState<"loading" | "ok" | "error">("loading");
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -30,7 +34,35 @@ export function PixelPet() {
     return () => media.removeEventListener("change", sync);
   }, []);
 
-  if (!pixelPet || safe) return null;
+  useEffect(() => {
+    let cancelled = false;
+    void api<{ off: string[] }>("/api/f/status")
+      .then((data) => {
+        if (cancelled) return;
+        setOffIds(Array.isArray(data.off) ? data.off : []);
+        setStatusState("ok");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setOffIds([]);
+        setStatusState("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (
+    !isGlobalPixelPetVisible({
+      status: statusState,
+      offIds,
+      labOn: pixelPet,
+      safe,
+    })
+  ) {
+    return null;
+  }
+
   return (
     <div className={reduce ? "pixel-roam still" : "pixel-roam"} aria-hidden="true">
       <div className="walker">

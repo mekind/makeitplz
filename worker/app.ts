@@ -43,6 +43,9 @@ import { escapeXml, renderShareSvg } from "./og";
 import { getDb } from "./db/client";
 import { eq } from "drizzle-orm";
 import { adminAudit, proposals } from "./db/schema";
+import { GUESTBOOK_FEATURE_ID, isSwitchFeatureId } from "../shared/featureKit";
+import featureRoutes, { listFeatureOffIds, setFeatureOff } from "./features";
+import { assertFeatureEnabled, createSettingsCache } from "./features/settings";
 
 async function auditRollover(env: { DB: D1Database }): Promise<void> {
   await getDb(env.DB).insert(adminAudit).values({
@@ -135,7 +138,19 @@ app.get("/api/me", async (c) => {
 
 app.get("/api/hall", async (c) => cachedRead(c, async () => ({ entries: await listHall(c.env) })));
 
+app.use("/api/guestbook", async (c, next) => {
+  await assertFeatureEnabled(c.env, createSettingsCache(), GUESTBOOK_FEATURE_ID);
+  await next();
+});
+app.use("/api/guestbook/*", async (c, next) => {
+  await assertFeatureEnabled(c.env, createSettingsCache(), GUESTBOOK_FEATURE_ID);
+  await next();
+});
+
 app.get("/api/guestbook", async (c) => cachedRead(c, async () => ({ entries: await listGuestbook(c.env, false) })));
+
+/** Weekly feature kit: /api/f/status and /api/f/:feature/* */
+app.route("/api/f", featureRoutes);
 
 /** Fire-and-forget referral ping. Always 204; never slows or breaks the page. */
 app.post("/api/ref", async (c) => {
@@ -317,6 +332,16 @@ app.post("/api/admin/settings", async (c) => {
   const writesFrozen = typeof body.writesFrozen === "boolean" ? body.writesFrozen : undefined;
   const requireApproval = typeof body.requireApproval === "boolean" ? body.requireApproval : undefined;
   return c.json({ settings: await updateSettings(c.env, { writesFrozen, requireApproval }) });
+});
+
+/** Kill switch for a weekly feature (`feature_off:<id>`). */
+app.post("/api/admin/features/:id", async (c) => {
+  const id = c.req.param("id");
+  if (!isSwitchFeatureId(id)) throw new HttpError(404, "없는 기능이에요.", "not_found");
+  const body = await readJson(c);
+  if (typeof body.off !== "boolean") throw new HttpError(400, "on/off 여부를 알려 주세요.", "invalid");
+  await setFeatureOff(c.env, id, body.off);
+  return c.json({ id, off: body.off, offIds: await listFeatureOffIds(c.env) });
 });
 
 export function renderSharePage(title: string, description: string, proposalId: string, origin: string): string {

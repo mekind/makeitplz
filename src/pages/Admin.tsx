@@ -12,6 +12,7 @@ import {
 } from "@shared/types";
 import { formatKst, formatKstMdDowTime } from "@shared/week";
 import { ReferralStats } from "@/components/ReferralStats";
+import { features as featureCatalog } from "@/features/registry";
 import { ApiError, api, writeAdminToken } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 
@@ -35,6 +36,7 @@ interface AuditRow {
 interface Overview {
   devBypass: boolean;
   settings: PublicSettings;
+  featureOffIds?: string[];
   pendingTies: PendingTie[];
   builds?: AdminBuildItem[];
   proposals: ProposalAdmin[];
@@ -333,6 +335,42 @@ export function Admin() {
             <small>새 제안·방명록이 바로 공개되지 않습니다. 기본값은 꺼짐입니다.</small>
           </span>
         </button>
+      </section>
+
+      <section className="stack">
+        <h2>주간 기능 킬 스위치</h2>
+        <div className="admin-switches">
+          {featureCatalog.map((feature) => {
+            const off = (data.featureOffIds ?? []).includes(feature.id);
+            return (
+              <button
+                key={feature.id}
+                type="button"
+                className={off ? "switch-row" : "switch-row on"}
+                onClick={() => {
+                  const nextOff = !off;
+                  if (
+                    !window.confirm(
+                      nextOff
+                        ? `"${feature.title}" 기능을 끌까요? 박물관에서 숨기고 API는 410을 돌려요.`
+                        : `"${feature.title}" 기능을 다시 켤까요?`,
+                    )
+                  ) {
+                    return;
+                  }
+                  void run(`/api/admin/features/${feature.id}`, { off: nextOff });
+                }}
+              >
+                <span>
+                  <strong>{feature.title}</strong>
+                  <small>
+                    {feature.id} · {off ? "꺼짐" : "켜짐"}
+                  </small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       <ReferralStats />

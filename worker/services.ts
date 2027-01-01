@@ -37,6 +37,7 @@ import { adminAudit, guestbook, proposals, reports, settings, votes, weeks } fro
 import { sha256, timingSafeEqualText } from "./crypto";
 import type { MakeItPlzEnv } from "./env";
 import { HttpError, withStep } from "./http";
+import { listFeatureOffIds } from "./features/settings";
 import { LAUNCH_CANDIDATES, WEEK0, WEEK0_FEATURES } from "./seed/data";
 import { normalizeTitle } from "./text";
 
@@ -928,6 +929,7 @@ export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean, now =
   return {
     devBypass,
     settings: await readSettings(db),
+    featureOffIds: await listFeatureOffIds(env),
     pendingTies: await listPendingTies(db, now),
     builds: await listAdminBuilds(db, now),
     proposals: proposalRows.map((row) => toAdmin(row, operatorMadeFromMap(row, ancestry))),

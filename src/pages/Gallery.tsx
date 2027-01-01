@@ -4,8 +4,10 @@ import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
 import { formatKst } from "@shared/week";
 import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
-import { featureById, features, type FeatureModule } from "@/features/registry";
+import { featureById, featuresNotOff, type FeatureModule } from "@/features/registry";
 import { OperatorBadge } from "@/components/OperatorBadge";
+import { api } from "@/lib/api";
+import { RUNNER_SCROLL_EVENT, hasPendingRunnerScroll, takePendingRunnerScroll } from "@/lib/runnerScroll";
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
@@ -27,16 +29,73 @@ export function Gallery() {
   const { featureId } = useParams();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>("all");
-  const selected = featureById(featureId) ?? (featureId ? undefined : features.find((feature) => filter === "all" || feature.category === filter));
+  const [offIds, setOffIds] = useState<string[]>([]);
+  const [statusState, setStatusState] = useState<"loading" | "ok" | "error">("loading");
+
+  useEffect(() => {
+    void api<{ off: string[] }>("/api/f/status")
+      .then((data) => {
+        setOffIds(Array.isArray(data.off) ? data.off : []);
+        setStatusState("ok");
+      })
+      .catch(() => {
+        setOffIds([]);
+        setStatusState("error");
+      });
+  }, []);
+
+  const statusReady = statusState === "ok";
+  const activeFeatures = useMemo(
+    () => (statusReady ? featuresNotOff(offIds) : []),
+    [offIds, statusReady],
+  );
+  const selected =
+    statusReady && featureById(featureId) && !offIds.includes(featureId ?? "")
+      ? featureById(featureId)
+      : featureId
+        ? undefined
+        : activeFeatures.find((feature) => filter === "all" || feature.category === filter);
   const visible = useMemo(
-    () => features.filter((feature) => filter === "all" || feature.category === filter),
-    [filter],
+    () => activeFeatures.filter((feature) => filter === "all" || feature.category === filter),
+    [activeFeatures, filter],
   );
 
   useEffect(() => {
-    if (!featureId || window.innerWidth >= 960) return;
-    document.getElementById("runner")?.scrollIntoView({ block: "start" });
-  }, [featureId]);
+    if (!statusReady) return;
+    if (featureId && (offIds.includes(featureId) || !featureById(featureId))) {
+      navigate("/gallery", { replace: true });
+    }
+  }, [featureId, offIds, navigate, statusReady]);
+
+  const [runnerScrollTick, setRunnerScrollTick] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setRunnerScrollTick((tick) => tick + 1);
+    window.addEventListener(RUNNER_SCROLL_EVENT, bump);
+    // Pick up a footer click that fired before this page mounted.
+    if (hasPendingRunnerScroll()) bump();
+    return () => window.removeEventListener(RUNNER_SCROLL_EVENT, bump);
+  }, []);
+
+  useEffect(() => {
+    if (statusState === "loading") return;
+    const fromFooter = hasPendingRunnerScroll();
+    if (!fromFooter && !featureId) return;
+    // Include ~900px widths where the guestbook form can sit below the fold
+    // after an SPA navigation that keeps the previous scroll position.
+    // Wait until status settles so the feature list has laid out above #runner.
+    if (!fromFooter && window.innerWidth >= 1280) return;
+    const frame = window.requestAnimationFrame(() => {
+      takePendingRunnerScroll();
+      const runner = document.getElementById("runner");
+      if (!runner) return;
+      const header = document.querySelector(".site-header");
+      const offset = (header instanceof HTMLElement ? header.getBoundingClientRect().height : 56) + 12;
+      const top = runner.getBoundingClientRect().top + window.scrollY - offset;
+      window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [featureId, statusState, runnerScrollTick, visible.length]);
 
   return (
     <div className="stack">
@@ -81,7 +140,15 @@ export function Gallery() {
           ))}
         </div>
         <div id="runner" className="runner">
-          {selected ? <FeatureRunner key={selected.id} feature={selected} /> : <EmptyState>카드를 고르면 여기서 실행돼요.</EmptyState>}
+          {statusState === "loading" ? (
+            <EmptyState>기능 상태를 확인하는 중…</EmptyState>
+          ) : statusState === "error" ? (
+            <EmptyState>기능 상태를 확인하지 못해 잠시 숨겼어요.</EmptyState>
+          ) : selected ? (
+            <FeatureRunner key={selected.id} feature={selected} />
+          ) : (
+            <EmptyState>카드를 고르면 여기서 실행돼요.</EmptyState>
+          )}
         </div>
       </div>
     </div>

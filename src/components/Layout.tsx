@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
+import { requestRunnerScroll } from "@/lib/runnerScroll";
 import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
 import { LabSwitch } from "./LabSwitch";
@@ -101,18 +102,32 @@ export function Layout() {
           </p>
           <p>{SITE_HEADLINE}</p>
           <p className="footer-privacy">
-            {FOOTER_PRIVACY.storage} {FOOTER_PRIVACY.deletion}{" "}
-            <a href={CONTACT.href} rel="noreferrer">
-              {CONTACT.deletionLabel}
-            </a>
-            로 남겨 주세요.
+            {FOOTER_PRIVACY.storageLead}{" "}
+            <span className="footer-nowrap">{FOOTER_PRIVACY.cookieList}</span>
+            {FOOTER_PRIVACY.storageTrail}{" "}
+            <span className="footer-nowrap">{FOOTER_PRIVACY.deletion}</span>{" "}
+            <span className="footer-nowrap">
+              <a href={CONTACT.href} rel="noreferrer">
+                {CONTACT.deletionLabel}
+              </a>
+              로
+            </span>{" "}
+            남겨 주세요.
           </p>
           <ResultsXNote className="footer-results-x" />
           <div className="footer-contact">
             <p className="footer-contact-label">{CONTACT.label}</p>
             <ul className="footer-contact-channels">
               <li>
-                <Link to={CONTACT.guestbook.href}>{CONTACT.guestbook.label}</Link>
+                <Link
+                  to={CONTACT.guestbook.href}
+                  onClick={() => {
+                    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+                    requestRunnerScroll();
+                  }}
+                >
+                  {CONTACT.guestbook.label}
+                </Link>
               </li>
               <li>
                 <a href={CONTACT.xDm.href} target="_blank" rel="noopener noreferrer">

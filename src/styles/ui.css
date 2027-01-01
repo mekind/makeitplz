@@ -219,10 +219,12 @@
 
 .ui-tabs {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  column-gap: 20px;
+  row-gap: 0;
   padding: 0 16px;
   border-bottom: 1px solid var(--mip-line);
-  overflow-x: auto;
+  overflow-x: visible;
   scrollbar-width: none;
 }
 .ui-tabs::-webkit-scrollbar { display: none; }
@@ -230,7 +232,7 @@
   position: relative;
   border: 0;
   background: transparent;
-  padding: 0 4px;
+  padding: 0 8px;
   font-size: var(--mip-text-md);
   font-weight: 600;
   color: var(--mip-muted);
