@@ -10,10 +10,20 @@ type PendingRunnerScroll = {
   locationKey: string | null;
 };
 
+export type RouteScrollAction =
+  | { type: "guestbook-bind" }
+  | { type: "reset-top" }
+  | { type: "preserve" }
+  | { type: "pop-restore"; y: number }
+  | { type: "pop-default" };
+
 let pending: PendingRunnerScroll | null = null;
 
 /** True only for the document's first navigate/reload; consumed on first deep-link gallery scroll. */
 let documentLandingScrollAvailable = detectDocumentLanding();
+
+/** Saved window.scrollY keyed by React Router location.key. */
+const scrollByLocationKey = new Map<string, number>();
 
 type EventHost = {
   dispatchEvent?: (event: { type: string }) => void;
@@ -37,6 +47,17 @@ function dispatchRunnerScrollEvent(): void {
   if (typeof host.dispatchEvent === "function" && typeof host.Event === "function") {
     host.dispatchEvent(new host.Event(RUNNER_SCROLL_EVENT));
   }
+}
+
+/** Plaza / museum / hall / admin / … — feature switches inside /gallery share one section. */
+export function topLevelSection(pathname: string): string {
+  if (pathname === "/" || pathname === "") return "plaza";
+  if (pathname.startsWith("/gallery")) return "gallery";
+  if (pathname.startsWith("/hall")) return "hall";
+  if (pathname.startsWith("/admin")) return "admin";
+  if (pathname.startsWith("/p/")) return "proposal";
+  const segment = pathname.split("/").filter(Boolean)[0];
+  return segment || "other";
 }
 
 /** Footer guestbook click: start a scroll request bound later to the resulting location.key. */
@@ -104,34 +125,136 @@ export function consumeDocumentFeatureLandingScroll(): void {
   documentLandingScrollAvailable = false;
 }
 
+export function rememberScrollPosition(locationKey: string, y: number): void {
+  scrollByLocationKey.set(locationKey, Math.max(0, y));
+}
+
+export function peekSavedScrollPosition(locationKey: string): number | undefined {
+  return scrollByLocationKey.get(locationKey);
+}
+
+/**
+ * Restore a saved scrollY once the document is tall enough.
+ * Retries briefly so async page content can finish laying out.
+ */
+type TimerHandle = number | { __brand?: "timeout" };
+
+type DomHost = {
+  document?: { documentElement?: { scrollHeight?: number } };
+  innerHeight?: number;
+  scrollTo?: (options: { top: number; left: number; behavior: "auto" }) => void;
+  requestAnimationFrame?: (fn: () => void) => number;
+  cancelAnimationFrame?: (id: number) => void;
+  setTimeout?: (fn: () => void, ms: number) => TimerHandle;
+  clearTimeout?: (id: TimerHandle) => void;
+};
+
+export function restoreScrollWhenReady(
+  y: number,
+  opts?: {
+    maxTries?: number;
+    getScrollHeight?: () => number;
+    getViewportHeight?: () => number;
+    scrollTo?: (top: number) => void;
+    schedule?: (fn: () => void) => TimerHandle;
+    cancel?: (id: TimerHandle) => void;
+  },
+): () => void {
+  const host = globalThis as unknown as DomHost;
+  const maxTries = opts?.maxTries ?? 24;
+  const getScrollHeight =
+    opts?.getScrollHeight ?? (() => host.document?.documentElement?.scrollHeight ?? 0);
+  const getViewportHeight = opts?.getViewportHeight ?? (() => host.innerHeight ?? 0);
+  const scrollTo =
+    opts?.scrollTo ??
+    ((top: number) => {
+      host.scrollTo?.({ top, left: 0, behavior: "auto" });
+    });
+  const schedule =
+    opts?.schedule ??
+    ((fn: () => void) => {
+      if (typeof host.requestAnimationFrame === "function") return host.requestAnimationFrame(fn);
+      return host.setTimeout?.(fn, 16) ?? 0;
+    });
+  const cancel =
+    opts?.cancel ??
+    ((id: TimerHandle) => {
+      if (typeof id === "number" && typeof host.cancelAnimationFrame === "function") {
+        host.cancelAnimationFrame(id);
+        return;
+      }
+      host.clearTimeout?.(id);
+    });
+
+  let cancelled = false;
+  let tries = 0;
+  let handle: TimerHandle | undefined;
+
+  const tick = () => {
+    if (cancelled) return;
+    const max = Math.max(0, getScrollHeight() - getViewportHeight());
+    if (max >= y || tries >= maxTries) {
+      scrollTo(Math.min(y, max));
+      return;
+    }
+    tries += 1;
+    handle = schedule(tick);
+  };
+
+  handle = schedule(tick);
+  return () => {
+    cancelled = true;
+    if (handle !== undefined) cancel(handle);
+  };
+}
+
 /** Test helper — reset module state between cases. */
 export function resetRunnerScrollForTests(opts?: { documentLanding?: boolean }): void {
   pending = null;
   documentLandingScrollAvailable = opts?.documentLanding ?? false;
+  scrollByLocationKey.clear();
 }
 
 /**
- * In-app route policy (PUSH/REPLACE): guestbook-link keeps pending; everything else
- * clears it and should scroll to top. POP keeps scroll (Back/Forward).
+ * In-app route policy:
+ * - POP: restore saved scroll for location.key when present; never reset-top / runner / guestbook.
+ * - PUSH/REPLACE: remember previous scroll; guestbook binds; top-level section change → reset-top;
+ *   same-section (e.g. /gallery/:a → /gallery/:b) keeps position.
  */
 export function routeChangeScrollAction(input: {
   navigationType: "POP" | "PUSH" | "REPLACE";
   pathname: string;
   locationKey: string;
-}): "guestbook-bind" | "reset-top" | "pop-preserve" {
+  previousPathname?: string | null;
+  previousLocationKey?: string | null;
+  scrollY?: number;
+}): RouteScrollAction {
   if (input.navigationType === "POP") {
-    if (!hasPendingRunnerScrollFor(input.locationKey)) {
-      clearRunnerScrollRequest();
-    }
-    return "pop-preserve";
+    // Back/Forward must not honor a leftover guestbook request.
+    clearRunnerScrollRequest();
+    const saved = peekSavedScrollPosition(input.locationKey);
+    if (saved === undefined) return { type: "pop-default" };
+    return { type: "pop-restore", y: saved };
   }
+
   // Any in-app PUSH/REPLACE ends the document-load landing window.
   documentLandingScrollAvailable = false;
-  if (bindPendingRunnerScroll(input.pathname, input.locationKey)) {
-    return "guestbook-bind";
+
+  if (input.previousLocationKey != null && typeof input.scrollY === "number") {
+    rememberScrollPosition(input.previousLocationKey, input.scrollY);
   }
+
+  if (bindPendingRunnerScroll(input.pathname, input.locationKey)) {
+    return { type: "guestbook-bind" };
+  }
+
   clearRunnerScrollRequest();
-  return "reset-top";
+
+  const previous = input.previousPathname;
+  if (previous != null && topLevelSection(previous) === topLevelSection(input.pathname)) {
+    return { type: "preserve" };
+  }
+  return { type: "reset-top" };
 }
 
 /** Ctrl/Cmd/Shift/Alt or non-primary button — let the browser open a new tab. */

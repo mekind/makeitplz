@@ -17,7 +17,7 @@ describe("gallery runner scroll guards", () => {
     expect(gallery).toMatch(/clearRunnerScrollRequestFor\(location\.key\)/);
     expect(layout).toMatch(/routeChangeScrollAction/);
     expect(layout).toMatch(/useNavigationType/);
-    expect(layout).toMatch(/action === "reset-top"/);
+    expect(layout).toMatch(/action\.type === "reset-top"/);
   });
 
   it("ignores modified guestbook footer clicks", () => {
@@ -28,5 +28,13 @@ describe("gallery runner scroll guards", () => {
     expect(gallery).not.toMatch(/landedWithFeature/);
     expect(gallery).toMatch(/mountedWithFeature/);
     expect(gallery).toMatch(/Arriving via top-nav/);
+  });
+
+  it("restores scroll on POP and skips runner auto-scroll for Back/Forward", () => {
+    expect(layout).toMatch(/restoreScrollWhenReady/);
+    expect(layout).toMatch(/pop-restore/);
+    expect(layout).toMatch(/scrollRestoration/);
+    expect(gallery).toMatch(/navigationType === "POP"/);
+    expect(gallery).toMatch(/navigationType !== "POP"/);
   });
 });

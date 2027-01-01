@@ -1,10 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigationType } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
 import {
   isModifiedNavigationClick,
   requestRunnerScroll,
+  restoreScrollWhenReady,
   routeChangeScrollAction,
 } from "@/lib/runnerScroll";
 import { sourceUrl } from "@/lib/source";
@@ -25,6 +26,7 @@ const TITLES: Record<string, string> = {
 export function Layout() {
   const location = useLocation();
   const navigationType = useNavigationType();
+  const previousLocation = useRef<{ key: string; pathname: string } | null>(null);
   const { safe } = useLab();
   const section =
     TITLES[location.pathname] ?? (location.pathname.startsWith("/gallery") ? "박물관" : "MakeItPlz");
@@ -39,13 +41,29 @@ export function Layout() {
   }, []);
 
   useEffect(() => {
+    if ("scrollRestoration" in history) {
+      history.scrollRestoration = "manual";
+    }
+  }, []);
+
+  useEffect(() => {
+    const previous = previousLocation.current;
     const action = routeChangeScrollAction({
       navigationType,
       pathname: location.pathname,
       locationKey: location.key,
+      previousPathname: previous?.pathname ?? null,
+      previousLocationKey: previous?.key ?? null,
+      scrollY: window.scrollY,
     });
-    if (action === "reset-top") {
+    previousLocation.current = { key: location.key, pathname: location.pathname };
+
+    if (action.type === "reset-top") {
       window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+      return;
+    }
+    if (action.type === "pop-restore") {
+      return restoreScrollWhenReady(action.y);
     }
   }, [location.key, location.pathname, navigationType]);
 

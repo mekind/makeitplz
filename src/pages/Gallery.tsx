@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType, useParams } from "react-router-dom";
 import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
 import { formatKst } from "@shared/week";
@@ -38,6 +38,7 @@ function weekMeta(week: number, category: FeatureModule["category"]): string {
 export function Gallery() {
   const { featureId } = useParams();
   const location = useLocation();
+  const navigationType = useNavigationType();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>("all");
   const [offIds, setOffIds] = useState<string[]>([]);
@@ -98,11 +99,14 @@ export function Gallery() {
   useEffect(() => {
     if (statusState === "loading") return;
     bindPendingRunnerScroll(location.pathname, location.key);
-    const fromFooter = hasPendingRunnerScrollFor(location.key);
+    // Back/Forward must never jump to #runner — Layout restores scroll instead.
+    // The only POP exception is a true document deep-link load.
     const firstLoad =
+      navigationType === "POP" &&
       mountedWithFeature.current &&
       !didLandingScroll.current &&
       canDocumentFeatureLandingScroll(true);
+    const fromFooter = navigationType !== "POP" && hasPendingRunnerScrollFor(location.key);
     // Only a bound guestbook-link request or a true document deep-link load.
     // Arriving via top-nav /gallery must never auto-scroll to #runner.
     if (!fromFooter && !firstLoad) return;
@@ -127,7 +131,7 @@ export function Gallery() {
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [statusState, runnerScrollTick, location.key]);
+  }, [statusState, runnerScrollTick, location.key, navigationType]);
 
   return (
     <div className="stack">
