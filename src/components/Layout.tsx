@@ -5,7 +5,10 @@ import { trackReferralVisit } from "@/lib/referral";
 import {
   carryScrollPosition,
   hasClientNavigationStarted,
+  holdDocumentHeight,
+  noteHistoryLocation,
   recordSettledScroll,
+  releaseDocumentHeight,
   installScrollRecorder,
   isModifiedNavigationClick,
   markClientNavigation,
@@ -81,18 +84,24 @@ export function Layout() {
 
     // Initial document load is POP; do not restore over a fresh load or StrictMode remount.
     if (!hasClientNavigationStarted()) {
+      noteHistoryLocation(location.pathname, location.hash);
       resumeScrollRecording();
       return;
     }
 
     if (action.type === "reset-top") {
+      releaseDocumentHeight();
       window.scrollTo(0, 0);
+      noteHistoryLocation(location.pathname, location.hash);
       resumeScrollRecording();
       return;
     }
     if (action.type === "pop-restore") {
-      // Apply before paint so Back does not flash the previous page's offset.
+      // Reserve the saved document height before paint so a short loading
+      // panel cannot clamp the restored offset on the first frame.
+      holdDocumentHeight(action.h);
       window.scrollTo(0, action.y);
+      noteHistoryLocation(location.pathname, location.hash);
       const cancel = restoreScrollWhenReady(action.y, {
         onDone: (restored) => resumeScrollRecording(restored ? undefined : { preserveSaved: true }),
       });
@@ -106,6 +115,8 @@ export function Layout() {
       // Hash moves change Y, so copying the previous offset would stale the new entry.
       carryScrollPosition(previous.key, location.key);
     }
+    releaseDocumentHeight();
+    noteHistoryLocation(location.pathname, location.hash);
     resumeScrollRecording();
     if (hashOnly) {
       const key = location.key;

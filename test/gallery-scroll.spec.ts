@@ -35,6 +35,7 @@ describe("gallery runner scroll guards", () => {
 
   it("restores scroll on POP and skips runner auto-scroll for Back/Forward", () => {
     expect(layout).toMatch(/restoreScrollWhenReady/);
+    expect(layout).toMatch(/holdDocumentHeight/);
     expect(layout).toMatch(/pop-restore/);
     expect(layout).toMatch(/installScrollRecorder/);
     expect(layout).toMatch(/pauseScrollRecording/);

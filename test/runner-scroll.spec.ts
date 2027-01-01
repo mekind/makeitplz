@@ -14,6 +14,7 @@ import {
   isRecordingScroll,
   markRouteScrollHandled,
   pauseScrollRecording,
+  peekSavedScrollHeight,
   peekSavedScrollPosition,
   peekUnboundRunnerScroll,
   recordSettledScroll,
@@ -206,7 +207,7 @@ describe("browser Back scroll restore", () => {
         pathname: "/",
         locationKey: "k-plaza",
       }),
-    ).toEqual({ type: "pop-restore", y: 600 });
+    ).toEqual({ type: "pop-restore", y: 600, h: 0 });
     expect(hasPendingRunnerScroll()).toBe(false);
   });
 
@@ -217,7 +218,7 @@ describe("browser Back scroll restore", () => {
         pathname: "/hall",
         locationKey: "k-unknown",
       }),
-    ).toEqual({ type: "pop-restore", y: 0 });
+    ).toEqual({ type: "pop-restore", y: 0, h: 0 });
   });
 
   it("clears guestbook pending on POP so nothing else scrolls", () => {
@@ -229,7 +230,7 @@ describe("browser Back scroll restore", () => {
         pathname: "/",
         locationKey: "k-plaza",
       }),
-    ).toEqual({ type: "pop-restore", y: 0 });
+    ).toEqual({ type: "pop-restore", y: 0, h: 0 });
     expect(hasPendingRunnerScroll()).toBe(false);
   });
 
@@ -421,7 +422,7 @@ describe("browser Back scroll restore", () => {
         pathname: "/gallery",
         locationKey: "k-museum",
       }),
-    ).toEqual({ type: "pop-restore", y: 240 });
+    ).toEqual({ type: "pop-restore", y: 240, h: 0 });
 
     expect(
       routeChangeScrollAction({
@@ -429,6 +430,18 @@ describe("browser Back scroll restore", () => {
         pathname: "/",
         locationKey: "k-plaza",
       }),
-    ).toEqual({ type: "pop-restore", y: 600 });
+    ).toEqual({ type: "pop-restore", y: 600, h: 0 });
+  });
+
+  it("saves document height with the scroll offset for POP restore", () => {
+    rememberScrollPosition("k-museum", 240, 1200);
+    expect(peekSavedScrollHeight("k-museum")).toBe(1200);
+    expect(
+      routeChangeScrollAction({
+        navigationType: "POP",
+        pathname: "/gallery",
+        locationKey: "k-museum",
+      }),
+    ).toEqual({ type: "pop-restore", y: 240, h: 1200 });
   });
 });

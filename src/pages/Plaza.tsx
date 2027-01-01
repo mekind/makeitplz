@@ -5,6 +5,7 @@ import { roundTheme, roundThemeNextNote } from "@shared/themes";
 import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch, launchRoundNumber } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
+import { peekHomeCache, peekVoteCache, writeHomeCache, writeVoteCache } from "@/lib/pageCache";
 import { explainApiError } from "@/lib/errors";
 import { writeOwnerToken } from "@/lib/ownerToken";
 import { isAllZeroRound, leadingVoteIds, plazaBoardLists, splitPlazaCandidates } from "@/lib/plazaList";
@@ -56,8 +57,8 @@ function sortProposals(list: ProposalView[], sort: Sort): ProposalView[] {
 
 export function Plaza() {
   const toast = useToast();
-  const [home, setHome] = useState<HomeResponse | null>(null);
-  const [votes, setVotes] = useState<Set<string>>(new Set());
+  const [home, setHome] = useState<HomeResponse | null>(() => peekHomeCache());
+  const [votes, setVotes] = useState<Set<string>>(() => new Set(peekVoteCache() ?? []));
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("votes");
@@ -77,10 +78,12 @@ export function Plaza() {
 
   async function load(): Promise<void> {
     const nextHome = await api<HomeResponse>("/api/home");
+    writeHomeCache(nextHome);
     setHome(nextHome);
     setError("");
     try {
       const me = await api<{ votes: string[] }>("/api/me");
+      writeVoteCache(me.votes);
       setVotes(new Set(me.votes));
     } catch {
       setVotes(new Set());

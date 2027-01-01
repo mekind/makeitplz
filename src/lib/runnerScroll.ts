@@ -14,15 +14,19 @@ export type RouteScrollAction =
   | { type: "guestbook-bind" }
   | { type: "reset-top" }
   | { type: "preserve" }
-  | { type: "pop-restore"; y: number };
+  | { type: "pop-restore"; y: number; h: number };
 
 let pending: PendingRunnerScroll | null = null;
 
 /** True only for the document's first navigate/reload; consumed on first deep-link gallery scroll. */
 let documentLandingScrollAvailable = detectDocumentLanding();
 
-/** Saved window.scrollY keyed by `${documentId}:${location.key}`. */
-const scrollByLocationKey = new Map<string, number>();
+type SavedScroll = { y: number; h: number };
+
+/** Saved window.scrollY and document height keyed by `${documentId}:${location.key}`. */
+const scrollByLocationKey = new Map<string, SavedScroll>();
+let lastPathname = "";
+let lastHash = "";
 const SCROLL_STORE_KEY = "makeitplz.scrollY";
 let scrollStoreLoaded = false;
 let documentScrollId = "";
@@ -66,7 +70,14 @@ function loadScrollStore(): void {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     for (const [key, value] of Object.entries(parsed)) {
       if (typeof value === "number" && Number.isFinite(value)) {
-        scrollByLocationKey.set(key, Math.max(0, value));
+        scrollByLocationKey.set(key, { y: Math.max(0, value), h: 0 });
+        continue;
+      }
+      if (!value || typeof value !== "object") continue;
+      const entry = value as { y?: unknown; h?: unknown };
+      if (typeof entry.y === "number" && Number.isFinite(entry.y)) {
+        const h = typeof entry.h === "number" && Number.isFinite(entry.h) ? Math.max(0, entry.h) : 0;
+        scrollByLocationKey.set(key, { y: Math.max(0, entry.y), h });
       }
     }
   } catch {
@@ -109,6 +120,77 @@ function dispatchRunnerScrollEvent(): void {
 function currentScrollY(): number {
   const host = globalThis as unknown as { scrollY?: number };
   return typeof host.scrollY === "number" ? host.scrollY : 0;
+}
+
+function currentScrollHeight(): number {
+  const host = globalThis as unknown as {
+    document?: {
+      scrollingElement?: { scrollHeight?: number } | null;
+      documentElement?: { scrollHeight?: number };
+    };
+  };
+  return host.document?.scrollingElement?.scrollHeight ?? host.document?.documentElement?.scrollHeight ?? 0;
+}
+
+function mainContainer(): { style: { minHeight: string } } | null {
+  const host = globalThis as unknown as {
+    document?: { getElementById?: (id: string) => { style?: { minHeight: string } } | null };
+  };
+  const node = host.document?.getElementById?.("main");
+  return node?.style ? (node as { style: { minHeight: string } }) : null;
+}
+
+/** Keep the Back destination tall enough for the saved offset before content returns. */
+export function holdDocumentHeight(height: number): void {
+  const main = mainContainer();
+  if (!main || height <= 0) return;
+  main.style.minHeight = `${Math.ceil(height)}px`;
+}
+
+export function releaseDocumentHeight(): void {
+  const main = mainContainer();
+  if (main) main.style.minHeight = "";
+}
+
+function naturalHeightAllows(y: number): boolean {
+  const main = mainContainer();
+  const previous = main?.style.minHeight ?? "";
+  if (main) main.style.minHeight = "";
+  const viewport = (globalThis as { innerHeight?: number }).innerHeight ?? 0;
+  const allows = currentScrollHeight() - viewport >= y - 1;
+  if (!allows && main) {
+    // Clearing the hold can clamp scrollY; put the reserved height back
+    // before the next paint so the first frame stays at the saved offset.
+    main.style.minHeight = previous;
+    const host = globalThis as { scrollTo?: (x: number, y: number) => void; scrollY?: number };
+    if (typeof host.scrollY === "number" && Math.abs(host.scrollY - y) > 1) {
+      host.scrollTo?.(0, y);
+    }
+  }
+  return allows;
+}
+
+export function noteHistoryLocation(pathname: string, hash: string): void {
+  lastPathname = pathname;
+  lastHash = hash;
+}
+
+function restorePopScrollEarly(): void {
+  const host = globalThis as unknown as {
+    location?: { pathname?: string; hash?: string };
+    history?: { state?: { key?: unknown } | null };
+    scrollTo?: (x: number, y: number) => void;
+  };
+  const pathname = host.location?.pathname ?? "";
+  const hash = host.location?.hash ?? "";
+  // Hash-only moves keep the anchor scroll; Layout records the settled offset.
+  if (lastPathname && pathname === lastPathname && hash !== lastHash) return;
+  if (!clientNavigationStarted && !lastPathname) return;
+  const key = typeof host.history?.state?.key === "string" ? host.history.state.key : "default";
+  const saved = peekSavedScroll(key);
+  if (!saved) return;
+  holdDocumentHeight(saved.h);
+  host.scrollTo?.(0, saved.y);
 }
 
 /** Call once at app start so the browser does not fight SPA Back restoration. */
@@ -195,22 +277,32 @@ export function consumeDocumentFeatureLandingScroll(): void {
   documentLandingScrollAvailable = false;
 }
 
-export function rememberScrollPosition(locationKey: string, y: number): void {
-  loadScrollStore();
-  scrollByLocationKey.set(storageKey(locationKey), Math.max(0, y));
-  persistScrollStore();
-}
-
-export function peekSavedScrollPosition(locationKey: string): number | undefined {
+function peekSavedScroll(locationKey: string): SavedScroll | undefined {
   loadScrollStore();
   return scrollByLocationKey.get(storageKey(locationKey));
 }
 
+export function rememberScrollPosition(locationKey: string, y: number, height?: number): void {
+  loadScrollStore();
+  const previous = scrollByLocationKey.get(storageKey(locationKey));
+  const h = Math.max(0, height ?? (currentScrollHeight() || previous?.h || 0));
+  scrollByLocationKey.set(storageKey(locationKey), { y: Math.max(0, y), h });
+  persistScrollStore();
+}
+
+export function peekSavedScrollPosition(locationKey: string): number | undefined {
+  return peekSavedScroll(locationKey)?.y;
+}
+
+export function peekSavedScrollHeight(locationKey: string): number {
+  return peekSavedScroll(locationKey)?.h ?? 0;
+}
+
 /** Copy a previously recorded offset onto a new location.key without reading scrollY. */
 export function carryScrollPosition(fromKey: string, toKey: string): void {
-  const saved = peekSavedScrollPosition(fromKey);
-  if (saved === undefined) return;
-  rememberScrollPosition(toKey, saved);
+  const saved = peekSavedScroll(fromKey);
+  if (!saved) return;
+  rememberScrollPosition(toKey, saved.y, saved.h);
 }
 
 export function setActiveScrollKey(locationKey: string): void {
@@ -290,7 +382,10 @@ export function installScrollRecorder(): () => void {
     loadScrollStore();
     // Keep the in-memory value current immediately so a fast Back cannot
     // beat the rAF, but never read scrollY later at navigation time.
-    scrollByLocationKey.set(storageKey(activeScrollKey), Math.max(0, currentScrollY()));
+    scrollByLocationKey.set(storageKey(activeScrollKey), {
+      y: Math.max(0, currentScrollY()),
+      h: Math.max(0, currentScrollHeight()),
+    });
     if (scrollRaf) return;
     const schedule = host.requestAnimationFrame ?? ((fn: () => void) => {
       fn();
@@ -306,6 +401,7 @@ export function installScrollRecorder(): () => void {
     // Pause before React paints so Back/hash transitions cannot overwrite
     // the leaving entry. Layout resumes recording after it handles the route.
     pauseScrollRecording();
+    restorePopScrollEarly();
     pauseGeneration += 1;
     const schedule = host.requestAnimationFrame ?? ((fn: () => void) => {
       fn();
@@ -323,6 +419,9 @@ export function installScrollRecorder(): () => void {
   host.addEventListener("scroll", onScroll, { passive: true });
   host.addEventListener("popstate", onHistoryChange);
   recorderInstalled = true;
+  const loc = (globalThis as { location?: { pathname?: string; hash?: string } }).location;
+  lastPathname = loc?.pathname ?? "";
+  lastHash = loc?.hash ?? "";
   return () => {
     host.removeEventListener?.("scroll", onScroll);
     host.removeEventListener?.("popstate", onHistoryChange);
@@ -401,6 +500,7 @@ export function restoreScrollWhenReady(
   const stopForUser = () => {
     cancelled = true;
     if (handle !== undefined) cancelFrame(handle);
+    releaseDocumentHeight();
     opts?.onDone?.(true);
   };
 
@@ -411,6 +511,7 @@ export function restoreScrollWhenReady(
 
   const finish = (restored: boolean) => {
     for (const type of userEvents) host.removeEventListener?.(type, stopForUser);
+    releaseDocumentHeight();
     opts?.onDone?.(restored);
   };
 
@@ -422,10 +523,12 @@ export function restoreScrollWhenReady(
       // Keep re-applying for the retry window so a late layout/browser jump
       // cannot leave the restored offset behind.
       if (Math.abs(getScrollY() - y) > 1) scrollTo(y);
+      if (naturalHeightAllows(y)) releaseDocumentHeight();
     }
     if (now() - started >= timeoutMs) {
-      if (tallEnough) scrollTo(y);
-      finish(tallEnough && Math.abs(getScrollY() - y) <= 1);
+      releaseDocumentHeight();
+      if (tallEnough || naturalHeightAllows(y)) scrollTo(y);
+      finish(Math.abs(getScrollY() - y) <= 1);
       return;
     }
     handle = schedule(tick);
@@ -436,6 +539,7 @@ export function restoreScrollWhenReady(
     cancelled = true;
     if (handle !== undefined) cancelFrame(handle);
     for (const type of userEvents) host.removeEventListener?.(type, stopForUser);
+    releaseDocumentHeight();
   };
 }
 
@@ -450,6 +554,9 @@ export function resetRunnerScrollForTests(opts?: { documentLanding?: boolean }):
   recordingScroll = true;
   scrollRaf = 0;
   clientNavigationStarted = false;
+  lastPathname = "";
+  lastHash = "";
+  releaseDocumentHeight();
   pauseGeneration = 0;
   handledPauseGeneration = 0;
   unhandledPauseRaf = 0;
@@ -494,7 +601,7 @@ export function routeChangeScrollAction(input: {
     const saved = peekSavedScrollPosition(input.locationKey);
     // Manual restoration will not put the previous page back, so a missing
     // entry still needs an explicit restore to the top.
-    return { type: "pop-restore", y: saved ?? 0 };
+    return { type: "pop-restore", y: saved ?? 0, h: peekSavedScrollHeight(input.locationKey) };
   }
 
   // Any in-app PUSH/REPLACE ends the document-load landing window.

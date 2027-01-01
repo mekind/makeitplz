@@ -72,17 +72,24 @@ async function runBackScenario(
   const original = await scrollY(page);
 
   await gotoSection(page, to);
+  await page.evaluate(() => {
+    const w = window as Window & { __backFirstFrame?: Promise<number> };
+    w.__backFirstFrame = new Promise<number>((resolve) => {
+      window.addEventListener(
+        "popstate",
+        () => {
+          requestAnimationFrame(() => resolve(window.scrollY));
+        },
+        { once: true },
+      );
+    });
+  });
   await page.goBack();
+  const after = await page.evaluate(() => {
+    const w = window as Window & { __backFirstFrame?: Promise<number> };
+    return w.__backFirstFrame ?? Promise.resolve(-1);
+  });
   await waitForPath(page, from);
-  // "Right after Back": destination content has painted, then sample immediately.
-  await page.waitForFunction(() => Boolean(document.querySelector("h1, h2, .page-header")));
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      }),
-  );
-  const after = await scrollY(page);
   await page.waitForTimeout(2000);
   const later = await scrollY(page);
   return { original, after, later };
@@ -104,12 +111,65 @@ const scenarios: Array<{
   { name: "1280 museum 120 → hall → Back", viewport: VIEWPORTS.desktop, from: "/gallery", y: 120, to: "/hall" },
 ];
 
+async function runFeatureSwitchBack(
+  page: Page,
+  viewport: Viewport,
+  y: number,
+): Promise<{ original: number; after: number; later: number }> {
+  await page.setViewportSize(viewport);
+  await page.goto("/gallery", { waitUntil: "networkidle" });
+  await page.waitForTimeout(400);
+  await ensureTallEnough(page, y);
+  await page.evaluate((target) => window.scrollTo(0, target), y);
+  await page.waitForFunction((target) => Math.abs(window.scrollY - target) <= 5, y);
+  await page.waitForTimeout(50);
+  await page.locator(".feature-card").nth(1).click();
+  await page.waitForFunction(() => location.pathname.startsWith("/gallery/"));
+  await page.waitForTimeout(50);
+  const original = await scrollY(page);
+
+  await gotoSection(page, "/hall");
+  await page.evaluate(() => {
+    const w = window as Window & { __backFirstFrame?: Promise<number> };
+    w.__backFirstFrame = new Promise<number>((resolve) => {
+      window.addEventListener(
+        "popstate",
+        () => {
+          requestAnimationFrame(() => resolve(window.scrollY));
+        },
+        { once: true },
+      );
+    });
+  });
+  await page.goBack();
+  const after = await page.evaluate(() => {
+    const w = window as Window & { __backFirstFrame?: Promise<number> };
+    return w.__backFirstFrame ?? Promise.resolve(-1);
+  });
+  await page.waitForFunction(() => location.pathname.startsWith("/gallery"));
+  await page.waitForTimeout(2000);
+  const later = await scrollY(page);
+  return { original, after, later };
+}
+
 test.describe("Back restores scrollY", () => {
   for (const scenario of scenarios) {
     test(scenario.name, async ({ page }) => {
       const result = await runBackScenario(page, scenario.viewport, scenario.from, scenario.y, scenario.to);
       console.log(
         `${scenario.name}: original=${result.original} after=${result.after} later=${result.later} max=${await maxScroll(page)}`,
+      );
+      expect(Math.abs(result.after - result.original)).toBeLessThanOrEqual(5);
+      expect(Math.abs(result.later - result.original)).toBeLessThanOrEqual(5);
+    });
+  }
+
+  for (const viewport of [VIEWPORTS.mobile, VIEWPORTS.desktop]) {
+    const name = `${viewport.width} museum feature → hall → Back`;
+    test(name, async ({ page }) => {
+      const result = await runFeatureSwitchBack(page, viewport, viewport.width === 390 ? 180 : 120);
+      console.log(
+        `${name}: original=${result.original} after=${result.after} later=${result.later} max=${await maxScroll(page)}`,
       );
       expect(Math.abs(result.after - result.original)).toBeLessThanOrEqual(5);
       expect(Math.abs(result.later - result.original)).toBeLessThanOrEqual(5);
