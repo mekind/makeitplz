@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 
 const gallery = readFileSync("src/pages/Gallery.tsx", "utf8");
 const layout = readFileSync("src/components/Layout.tsx", "utf8");
+const main = readFileSync("src/main.tsx", "utf8");
+const scroll = readFileSync("src/lib/runnerScroll.ts", "utf8");
 
 describe("gallery runner scroll guards", () => {
   it("does not re-scroll when the visible card count changes", () => {
@@ -17,6 +19,7 @@ describe("gallery runner scroll guards", () => {
     expect(gallery).toMatch(/clearRunnerScrollRequestFor\(location\.key\)/);
     expect(layout).toMatch(/routeChangeScrollAction/);
     expect(layout).toMatch(/useNavigationType/);
+    expect(layout).toMatch(/useLayoutEffect/);
     expect(layout).toMatch(/action\.type === "reset-top"/);
   });
 
@@ -33,8 +36,10 @@ describe("gallery runner scroll guards", () => {
   it("restores scroll on POP and skips runner auto-scroll for Back/Forward", () => {
     expect(layout).toMatch(/restoreScrollWhenReady/);
     expect(layout).toMatch(/pop-restore/);
-    expect(layout).toMatch(/rememberScrollPosition/);
-    expect(layout).not.toMatch(/scrollRestoration/);
+    expect(layout).toMatch(/installScrollRecorder/);
+    expect(layout).toMatch(/pauseScrollRecording/);
+    expect(main).toMatch(/enableManualScrollRestoration/);
+    expect(scroll).toMatch(/scrollRestoration = "manual"/);
     expect(gallery).toMatch(/navigationType === "POP"/);
     expect(gallery).toMatch(/navigationType !== "POP"/);
   });

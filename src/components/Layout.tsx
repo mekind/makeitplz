@@ -1,13 +1,16 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigationType } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
 import {
+  installScrollRecorder,
   isModifiedNavigationClick,
-  rememberScrollPosition,
+  pauseScrollRecording,
   requestRunnerScroll,
   restoreScrollWhenReady,
+  resumeScrollRecording,
   routeChangeScrollAction,
+  setActiveScrollKey,
 } from "@/lib/runnerScroll";
 import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
@@ -41,41 +44,46 @@ export function Layout() {
     trackReferralVisit();
   }, []);
 
-  useEffect(() => {
-    const snapshot = () => {
-      const previous = previousLocation.current;
-      if (!previous) return;
-      rememberScrollPosition(previous.key, window.scrollY);
-    };
-    // Capture before the destination renders and clamps a short loading page.
-    document.addEventListener("click", snapshot, true);
-    window.addEventListener("popstate", snapshot);
-    return () => {
-      document.removeEventListener("click", snapshot, true);
-      window.removeEventListener("popstate", snapshot);
-    };
-  }, []);
+  useEffect(() => installScrollRecorder(), []);
 
-  useEffect(() => {
+  const scrollBootstrapped = useRef(false);
+
+  useLayoutEffect(() => {
     const previous = previousLocation.current;
+    const isFirstPaint = !scrollBootstrapped.current;
+    scrollBootstrapped.current = true;
+
+    pauseScrollRecording();
     const action = routeChangeScrollAction({
       navigationType,
       pathname: location.pathname,
       locationKey: location.key,
       previousPathname: previous?.pathname ?? null,
       previousLocationKey: previous?.key ?? null,
-      // Prefer the pre-navigation snapshot; do not re-save a clamped offset.
-      scrollY: undefined,
     });
     previousLocation.current = { key: location.key, pathname: location.pathname };
+    setActiveScrollKey(location.key);
+
+    // Initial document load is POP; do not restore a stale offset over a fresh load.
+    if (isFirstPaint) {
+      resumeScrollRecording();
+      return;
+    }
 
     if (action.type === "reset-top") {
-      window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+      window.scrollTo(0, 0);
+      resumeScrollRecording();
       return;
     }
     if (action.type === "pop-restore") {
-      return restoreScrollWhenReady(action.y);
+      // Apply before paint so Back does not flash the previous page's offset.
+      window.scrollTo(0, action.y);
+      const cancel = restoreScrollWhenReady(action.y, { onDone: resumeScrollRecording });
+      return () => {
+        cancel();
+      };
     }
+    resumeScrollRecording();
   }, [location.key, location.pathname, navigationType]);
 
   useEffect(() => {

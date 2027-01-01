@@ -45,7 +45,6 @@ describe("runner scroll request", () => {
 
   it("keeps an unbound guestbook request when a mounted gallery location changes", () => {
     requestRunnerScroll();
-    // Previous Gallery effect cleanup must not drop the in-flight request.
     clearRunnerScrollRequestFor("k-museum");
     expect(hasPendingRunnerScroll()).toBe(true);
     expect(
@@ -55,7 +54,6 @@ describe("runner scroll request", () => {
         locationKey: "k-guestbook",
         previousPathname: "/gallery/w00-pomodoro",
         previousLocationKey: "k-museum",
-        scrollY: 240,
       }),
     ).toEqual({ type: "guestbook-bind" });
     expect(hasPendingRunnerScrollFor("k-guestbook")).toBe(true);
@@ -97,10 +95,8 @@ describe("top-level section scroll policy", () => {
         locationKey: "k-b",
         previousPathname: "/gallery/w00-pomodoro",
         previousLocationKey: "k-a",
-        scrollY: 360,
       }),
     ).toEqual({ type: "preserve" });
-    expect(peekSavedScrollPosition("k-a")).toBe(360);
     expect(hasPendingRunnerScroll()).toBe(false);
   });
 
@@ -112,10 +108,8 @@ describe("top-level section scroll policy", () => {
         locationKey: "k-museum",
         previousPathname: "/",
         previousLocationKey: "k-plaza",
-        scrollY: 600,
       }),
     ).toEqual({ type: "reset-top" });
-    expect(peekSavedScrollPosition("k-plaza")).toBe(600);
   });
 });
 
@@ -130,12 +124,10 @@ describe("interrupted guestbook navigation", () => {
         locationKey: "k-guestbook",
         previousPathname: "/",
         previousLocationKey: "k-plaza",
-        scrollY: 80,
       }),
     ).toEqual({ type: "guestbook-bind" });
     expect(hasPendingRunnerScrollFor("k-guestbook")).toBe(true);
 
-    // Leave before the form is ready — top-nav 광장.
     expect(
       routeChangeScrollAction({
         navigationType: "PUSH",
@@ -143,13 +135,11 @@ describe("interrupted guestbook navigation", () => {
         locationKey: "k-plaza-2",
         previousPathname: GUESTBOOK_PATH,
         previousLocationKey: "k-guestbook",
-        scrollY: 500,
       }),
     ).toEqual({ type: "reset-top" });
     expect(hasPendingRunnerScroll()).toBe(false);
     expect(canDocumentFeatureLandingScroll(true)).toBe(false);
 
-    // Later top-nav 박물관 must not inherit the abandoned guestbook scroll.
     expect(
       routeChangeScrollAction({
         navigationType: "PUSH",
@@ -157,7 +147,6 @@ describe("interrupted guestbook navigation", () => {
         locationKey: "k-museum",
         previousPathname: "/",
         previousLocationKey: "k-plaza-2",
-        scrollY: 0,
       }),
     ).toEqual({ type: "reset-top" });
     expect(hasPendingRunnerScrollFor("k-museum")).toBe(false);
@@ -176,7 +165,6 @@ describe("interrupted guestbook navigation", () => {
         locationKey: "k-museum",
         previousPathname: "/",
         previousLocationKey: "k-plaza",
-        scrollY: 10,
       }),
     ).toEqual({ type: "reset-top" });
     expect(hasPendingRunnerScroll()).toBe(false);
@@ -195,7 +183,6 @@ describe("interrupted guestbook navigation", () => {
       locationKey: "k-nav",
       previousPathname: "/",
       previousLocationKey: "k-home",
-      scrollY: 0,
     });
     expect(canDocumentFeatureLandingScroll(true)).toBe(false);
   });
@@ -214,14 +201,14 @@ describe("browser Back scroll restore", () => {
     expect(hasPendingRunnerScroll()).toBe(false);
   });
 
-  it("leaves the browser default when no saved entry exists", () => {
+  it("restores the top when a POP has no saved entry", () => {
     expect(
       routeChangeScrollAction({
         navigationType: "POP",
         pathname: "/hall",
         locationKey: "k-unknown",
       }),
-    ).toEqual({ type: "pop-default" });
+    ).toEqual({ type: "pop-restore", y: 0 });
   });
 
   it("clears guestbook pending on POP so nothing else scrolls", () => {
@@ -233,24 +220,41 @@ describe("browser Back scroll restore", () => {
         pathname: "/",
         locationKey: "k-plaza",
       }),
-    ).toEqual({ type: "pop-default" });
+    ).toEqual({ type: "pop-restore", y: 0 });
     expect(hasPendingRunnerScroll()).toBe(false);
   });
 
-  it("retries restore until the page is tall enough, then stops", () => {
+  it("does not overwrite a saved offset from a navigation-time scrollY", () => {
+    rememberScrollPosition("k-plaza", 600);
+    routeChangeScrollAction({
+      navigationType: "PUSH",
+      pathname: "/gallery",
+      locationKey: "k-museum",
+      previousPathname: "/",
+      previousLocationKey: "k-plaza",
+    });
+    expect(peekSavedScrollPosition("k-plaza")).toBe(600);
+  });
+
+  it("retries restore until the page is tall enough and the scroll sticks", () => {
     let height = 200;
+    let y = 0;
     const scrolled: number[] = [];
     const queue: Array<() => void> = [];
     const cancel = restoreScrollWhenReady(600, {
-      maxTries: 5,
       getScrollHeight: () => height,
       getViewportHeight: () => 100,
-      scrollTo: (top) => scrolled.push(top),
+      getScrollY: () => y,
+      scrollTo: (top) => {
+        scrolled.push(top);
+        y = top;
+      },
       schedule: (fn) => {
         queue.push(fn);
         return queue.length;
       },
       cancel: vi.fn(),
+      now: () => 0,
     });
 
     expect(queue).toHaveLength(1);
@@ -260,53 +264,13 @@ describe("browser Back scroll restore", () => {
     height = 900;
     queue.shift()!();
     expect(scrolled).toEqual([600]);
+    expect(queue.length).toBeGreaterThan(0);
     cancel();
   });
 
-  it("saves the page left by Back so Forward can restore it", () => {
+  it("restores Back and Forward from continuously saved location keys", () => {
     rememberScrollPosition("k-plaza", 600);
-    expect(
-      routeChangeScrollAction({
-        navigationType: "POP",
-        pathname: "/",
-        locationKey: "k-plaza",
-        previousPathname: "/gallery",
-        previousLocationKey: "k-museum",
-        scrollY: 240,
-      }),
-    ).toEqual({ type: "pop-restore", y: 600 });
-    expect(peekSavedScrollPosition("k-museum")).toBe(240);
-    expect(
-      routeChangeScrollAction({
-        navigationType: "POP",
-        pathname: "/gallery",
-        locationKey: "k-museum",
-      }),
-    ).toEqual({ type: "pop-restore", y: 240 });
-  });
-
-  it("remembers scroll before leaving on PUSH and restores it on Back", () => {
-    expect(
-      routeChangeScrollAction({
-        navigationType: "PUSH",
-        pathname: "/gallery",
-        locationKey: "k-museum",
-        previousPathname: "/",
-        previousLocationKey: "k-plaza",
-        scrollY: 600,
-      }),
-    ).toEqual({ type: "reset-top" });
-
-    expect(
-      routeChangeScrollAction({
-        navigationType: "PUSH",
-        pathname: "/hall",
-        locationKey: "k-hall",
-        previousPathname: "/gallery",
-        previousLocationKey: "k-museum",
-        scrollY: 240,
-      }),
-    ).toEqual({ type: "reset-top" });
+    rememberScrollPosition("k-museum", 240);
 
     expect(
       routeChangeScrollAction({

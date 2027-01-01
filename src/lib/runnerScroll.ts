@@ -14,26 +14,48 @@ export type RouteScrollAction =
   | { type: "guestbook-bind" }
   | { type: "reset-top" }
   | { type: "preserve" }
-  | { type: "pop-restore"; y: number }
-  | { type: "pop-default" };
+  | { type: "pop-restore"; y: number };
 
 let pending: PendingRunnerScroll | null = null;
 
 /** True only for the document's first navigate/reload; consumed on first deep-link gallery scroll. */
 let documentLandingScrollAvailable = detectDocumentLanding();
 
-/** Saved window.scrollY keyed by React Router location.key. */
+/** Saved window.scrollY keyed by `${documentId}:${location.key}`. */
 const scrollByLocationKey = new Map<string, number>();
 const SCROLL_STORE_KEY = "makeitplz.scrollY";
 let scrollStoreLoaded = false;
+let documentScrollId = "";
+let activeScrollKey: string | null = null;
+let recordingScroll = true;
+let scrollRaf = 0;
+let recorderInstalled = false;
+
+type SessionStore = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+
+function sessionStore(): SessionStore | undefined {
+  return (globalThis as { sessionStorage?: SessionStore }).sessionStorage;
+}
+
+function storageKey(locationKey: string): string {
+  return `${documentScrollId || "doc"}:${locationKey}`;
+}
+
+function ensureDocumentScrollId(): void {
+  if (documentScrollId) return;
+  documentScrollId = `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function loadScrollStore(): void {
   if (scrollStoreLoaded) return;
   scrollStoreLoaded = true;
+  ensureDocumentScrollId();
   try {
-    const raw = (globalThis as { sessionStorage?: { getItem(key: string): string | null } }).sessionStorage?.getItem(
-      SCROLL_STORE_KEY,
-    );
+    const raw = sessionStore()?.getItem(SCROLL_STORE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     for (const [key, value] of Object.entries(parsed)) {
@@ -48,9 +70,7 @@ function loadScrollStore(): void {
 
 function persistScrollStore(): void {
   try {
-    (
-      globalThis as { sessionStorage?: { setItem(key: string, value: string): void } }
-    ).sessionStorage?.setItem(SCROLL_STORE_KEY, JSON.stringify(Object.fromEntries(scrollByLocationKey)));
+    sessionStore()?.setItem(SCROLL_STORE_KEY, JSON.stringify(Object.fromEntries(scrollByLocationKey)));
   } catch {
     // Private mode / quota — in-memory map is enough for same-tab SPA nav.
   }
@@ -77,6 +97,19 @@ function dispatchRunnerScrollEvent(): void {
   const host = globalThis as unknown as EventHost;
   if (typeof host.dispatchEvent === "function" && typeof host.Event === "function") {
     host.dispatchEvent(new host.Event(RUNNER_SCROLL_EVENT));
+  }
+}
+
+function currentScrollY(): number {
+  const host = globalThis as unknown as { scrollY?: number };
+  return typeof host.scrollY === "number" ? host.scrollY : 0;
+}
+
+/** Call once at app start so the browser does not fight SPA Back restoration. */
+export function enableManualScrollRestoration(): void {
+  const hist = (globalThis as { history?: { scrollRestoration?: string } }).history;
+  if (hist && "scrollRestoration" in hist) {
+    hist.scrollRestoration = "manual";
   }
 }
 
@@ -158,87 +191,183 @@ export function consumeDocumentFeatureLandingScroll(): void {
 
 export function rememberScrollPosition(locationKey: string, y: number): void {
   loadScrollStore();
-  scrollByLocationKey.set(locationKey, Math.max(0, y));
+  scrollByLocationKey.set(storageKey(locationKey), Math.max(0, y));
   persistScrollStore();
 }
 
 export function peekSavedScrollPosition(locationKey: string): number | undefined {
   loadScrollStore();
-  return scrollByLocationKey.get(locationKey);
+  return scrollByLocationKey.get(storageKey(locationKey));
 }
 
-/**
- * Restore a saved scrollY once the document is tall enough.
- * Retries briefly so async page content can finish laying out.
- */
-type TimerHandle = number | { __brand?: "timeout" };
+export function setActiveScrollKey(locationKey: string): void {
+  activeScrollKey = locationKey;
+}
+
+export function pauseScrollRecording(): void {
+  recordingScroll = false;
+}
+
+export function resumeScrollRecording(): void {
+  recordingScroll = true;
+  if (activeScrollKey) rememberScrollPosition(activeScrollKey, currentScrollY());
+}
+
+function recordActiveScroll(): void {
+  if (!recordingScroll || !activeScrollKey) return;
+  rememberScrollPosition(activeScrollKey, currentScrollY());
+}
+
+/** Passive, rAF-throttled recorder keyed by the current location.key. */
+export function installScrollRecorder(): () => void {
+  const host = globalThis as unknown as {
+    addEventListener?: (
+      type: string,
+      listener: () => void,
+      opts?: { passive?: boolean },
+    ) => void;
+    removeEventListener?: (type: string, listener: () => void) => void;
+    requestAnimationFrame?: (fn: () => void) => number;
+  };
+  if (typeof host.addEventListener !== "function") return () => undefined;
+
+  const onScroll = () => {
+    if (!recordingScroll || !activeScrollKey) return;
+    loadScrollStore();
+    // Keep the in-memory value current immediately so a fast Back cannot
+    // beat the rAF, but never read scrollY later at navigation time.
+    scrollByLocationKey.set(storageKey(activeScrollKey), Math.max(0, currentScrollY()));
+    if (scrollRaf) return;
+    const schedule = host.requestAnimationFrame ?? ((fn: () => void) => {
+      fn();
+      return 0;
+    });
+    scrollRaf = schedule(() => {
+      scrollRaf = 0;
+      recordActiveScroll();
+    });
+  };
+
+  const onPopState = () => {
+    // Pause before React paints the restored route so Back cannot overwrite
+    // the leaving page with a clamped or in-between scrollY.
+    pauseScrollRecording();
+  };
+
+  host.addEventListener("scroll", onScroll, { passive: true });
+  host.addEventListener("popstate", onPopState);
+  recorderInstalled = true;
+  return () => {
+    host.removeEventListener?.("scroll", onScroll);
+    host.removeEventListener?.("popstate", onPopState);
+    recorderInstalled = false;
+  };
+}
+
+type TimerHandle = number;
 
 type DomHost = {
-  document?: { documentElement?: { scrollHeight?: number } };
+  document?: {
+    scrollingElement?: { scrollHeight?: number } | null;
+    documentElement?: { scrollHeight?: number };
+  };
   innerHeight?: number;
-  scrollTo?: (options: { top: number; left: number; behavior: "auto" }) => void;
+  scrollY?: number;
+  scrollTo?: (x: number, y: number) => void;
   requestAnimationFrame?: (fn: () => void) => number;
   cancelAnimationFrame?: (id: number) => void;
-  setTimeout?: (fn: () => void, ms: number) => TimerHandle;
-  clearTimeout?: (id: TimerHandle) => void;
+  addEventListener?: (type: string, listener: () => void, opts?: { passive?: boolean }) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
 };
 
+/**
+ * On POP, keep calling scrollTo(0, y) until the page is tall enough and the
+ * offset sticks, or ~2000ms elapse. User input cancels the restore.
+ */
 export function restoreScrollWhenReady(
   y: number,
   opts?: {
-    maxTries?: number;
+    timeoutMs?: number;
+    now?: () => number;
     getScrollHeight?: () => number;
     getViewportHeight?: () => number;
+    getScrollY?: () => number;
     scrollTo?: (top: number) => void;
     schedule?: (fn: () => void) => TimerHandle;
     cancel?: (id: TimerHandle) => void;
+    onDone?: () => void;
   },
 ): () => void {
   const host = globalThis as unknown as DomHost;
-  const maxTries = opts?.maxTries ?? 120;
+  const timeoutMs = opts?.timeoutMs ?? 2000;
+  const now = opts?.now ?? (() => Date.now());
+  const started = now();
   const getScrollHeight =
-    opts?.getScrollHeight ?? (() => host.document?.documentElement?.scrollHeight ?? 0);
+    opts?.getScrollHeight ??
+    (() =>
+      host.document?.scrollingElement?.scrollHeight ??
+      host.document?.documentElement?.scrollHeight ??
+      0);
   const getViewportHeight = opts?.getViewportHeight ?? (() => host.innerHeight ?? 0);
+  const getScrollY = opts?.getScrollY ?? (() => host.scrollY ?? 0);
   const scrollTo =
     opts?.scrollTo ??
     ((top: number) => {
-      host.scrollTo?.({ top, left: 0, behavior: "auto" });
+      host.scrollTo?.(0, top);
     });
   const schedule =
     opts?.schedule ??
     ((fn: () => void) => {
       if (typeof host.requestAnimationFrame === "function") return host.requestAnimationFrame(fn);
-      return host.setTimeout?.(fn, 16) ?? 0;
+      return 0;
     });
-  const cancel =
+  const cancelFrame =
     opts?.cancel ??
     ((id: TimerHandle) => {
-      if (typeof id === "number" && typeof host.cancelAnimationFrame === "function") {
-        host.cancelAnimationFrame(id);
-        return;
-      }
-      host.clearTimeout?.(id);
+      host.cancelAnimationFrame?.(id);
     });
 
   let cancelled = false;
-  let tries = 0;
   let handle: TimerHandle | undefined;
+
+  const stopForUser = () => {
+    cancelled = true;
+    if (handle !== undefined) cancelFrame(handle);
+    opts?.onDone?.();
+  };
+
+  const userEvents = ["wheel", "touchstart", "keydown"] as const;
+  for (const type of userEvents) {
+    host.addEventListener?.(type, stopForUser, { passive: true });
+  }
+
+  const finish = () => {
+    for (const type of userEvents) host.removeEventListener?.(type, stopForUser);
+    opts?.onDone?.();
+  };
 
   const tick = () => {
     if (cancelled) return;
     const max = Math.max(0, getScrollHeight() - getViewportHeight());
-    if (max >= y || tries >= maxTries) {
-      scrollTo(Math.min(y, max));
+    const tallEnough = max >= y - 1;
+    if (tallEnough) {
+      // Keep re-applying for the retry window so a late layout/browser jump
+      // cannot leave the restored offset behind.
+      if (Math.abs(getScrollY() - y) > 1) scrollTo(y);
+    }
+    if (now() - started >= timeoutMs) {
+      if (tallEnough) scrollTo(y);
+      finish();
       return;
     }
-    tries += 1;
     handle = schedule(tick);
   };
 
   handle = schedule(tick);
   return () => {
     cancelled = true;
-    if (handle !== undefined) cancel(handle);
+    if (handle !== undefined) cancelFrame(handle);
+    for (const type of userEvents) host.removeEventListener?.(type, stopForUser);
   };
 }
 
@@ -248,10 +377,12 @@ export function resetRunnerScrollForTests(opts?: { documentLanding?: boolean }):
   documentLandingScrollAvailable = opts?.documentLanding ?? false;
   scrollByLocationKey.clear();
   scrollStoreLoaded = true;
+  documentScrollId = "test-doc";
+  activeScrollKey = null;
+  recordingScroll = true;
+  scrollRaf = 0;
   try {
-    (globalThis as { sessionStorage?: { removeItem(key: string): void } }).sessionStorage?.removeItem(
-      SCROLL_STORE_KEY,
-    );
+    sessionStore()?.removeItem(SCROLL_STORE_KEY);
   } catch {
     // Tests may not provide sessionStorage.
   }
@@ -260,8 +391,9 @@ export function resetRunnerScrollForTests(opts?: { documentLanding?: boolean }):
 /**
  * In-app route policy:
  * - POP: restore saved scroll for location.key when present; never reset-top / runner / guestbook.
- * - PUSH/REPLACE: remember previous scroll; guestbook binds; top-level section change → reset-top;
+ * - PUSH/REPLACE: guestbook binds; top-level section change → reset-top;
  *   same-section (e.g. /gallery/:a → /gallery/:b) keeps position.
+ * Scroll offsets are recorded by the scroll listener, never read at navigation time.
  */
 export function routeChangeScrollAction(input: {
   navigationType: "POP" | "PUSH" | "REPLACE";
@@ -269,19 +401,14 @@ export function routeChangeScrollAction(input: {
   locationKey: string;
   previousPathname?: string | null;
   previousLocationKey?: string | null;
-  scrollY?: number;
 }): RouteScrollAction {
-  // Always remember the page being left — Back and Forward are both POP.
-  if (input.previousLocationKey != null && typeof input.scrollY === "number") {
-    rememberScrollPosition(input.previousLocationKey, input.scrollY);
-  }
-
   if (input.navigationType === "POP") {
     // Back/Forward must not honor a leftover guestbook request.
     clearRunnerScrollRequest();
     const saved = peekSavedScrollPosition(input.locationKey);
-    if (saved === undefined) return { type: "pop-default" };
-    return { type: "pop-restore", y: saved };
+    // Manual restoration will not put the previous page back, so a missing
+    // entry still needs an explicit restore to the top.
+    return { type: "pop-restore", y: saved ?? 0 };
   }
 
   // Any in-app PUSH/REPLACE ends the document-load landing window.
@@ -309,4 +436,8 @@ export function isModifiedNavigationClick(event: {
   button: number;
 }): boolean {
   return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0;
+}
+
+export function isScrollRecorderInstalled(): boolean {
+  return recorderInstalled;
 }
