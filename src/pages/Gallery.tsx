@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
@@ -7,7 +7,13 @@ import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
 import { featureById, featuresNotOff, type FeatureModule } from "@/features/registry";
 import { OperatorBadge } from "@/components/OperatorBadge";
 import { api } from "@/lib/api";
-import { RUNNER_SCROLL_EVENT, hasPendingRunnerScroll, takePendingRunnerScroll } from "@/lib/runnerScroll";
+import { parseFeatureStatus } from "@/lib/featureStatus";
+import {
+  RUNNER_SCROLL_EVENT,
+  clearRunnerScrollRequest,
+  hasPendingRunnerScroll,
+  takePendingRunnerScroll,
+} from "@/lib/runnerScroll";
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
@@ -33,10 +39,11 @@ export function Gallery() {
   const [statusState, setStatusState] = useState<"loading" | "ok" | "error">("loading");
 
   useEffect(() => {
-    void api<{ off: string[] }>("/api/f/status")
+    void api<unknown>("/api/f/status")
       .then((data) => {
-        setOffIds(Array.isArray(data.off) ? data.off : []);
-        setStatusState("ok");
+        const parsed = parseFeatureStatus(data);
+        setOffIds(parsed.off);
+        setStatusState(parsed.ok ? "ok" : "error");
       })
       .catch(() => {
         setOffIds([]);
@@ -68,25 +75,37 @@ export function Gallery() {
   }, [featureId, offIds, navigate, statusReady]);
 
   const [runnerScrollTick, setRunnerScrollTick] = useState(0);
+  const landedWithFeature = useRef(Boolean(featureId));
+  const didLandingScroll = useRef(false);
 
   useEffect(() => {
     const bump = () => setRunnerScrollTick((tick) => tick + 1);
     window.addEventListener(RUNNER_SCROLL_EVENT, bump);
     // Pick up a footer click that fired before this page mounted.
     if (hasPendingRunnerScroll()) bump();
-    return () => window.removeEventListener(RUNNER_SCROLL_EVENT, bump);
+    return () => {
+      window.removeEventListener(RUNNER_SCROLL_EVENT, bump);
+      clearRunnerScrollRequest();
+    };
   }, []);
 
   useEffect(() => {
     if (statusState === "loading") return;
     const fromFooter = hasPendingRunnerScroll();
-    if (!fromFooter && !featureId) return;
+    const firstLanding = landedWithFeature.current && !didLandingScroll.current;
+    // Only scroll for an explicit guestbook-link request or the first deep-link landing.
+    // Filter / in-museum feature changes must not pull the viewport back to #runner.
+    if (!fromFooter && !firstLanding) return;
     // Include ~900px widths where the guestbook form can sit below the fold
     // after an SPA navigation that keeps the previous scroll position.
     // Wait until status settles so the feature list has laid out above #runner.
-    if (!fromFooter && window.innerWidth >= 1280) return;
+    if (!fromFooter && window.innerWidth >= 1280) {
+      didLandingScroll.current = true;
+      return;
+    }
     const frame = window.requestAnimationFrame(() => {
       takePendingRunnerScroll();
+      didLandingScroll.current = true;
       const runner = document.getElementById("runner");
       if (!runner) return;
       const header = document.querySelector(".site-header");
@@ -95,7 +114,7 @@ export function Gallery() {
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [featureId, statusState, runnerScrollTick, visible.length]);
+  }, [statusState, runnerScrollTick]);
 
   return (
     <div className="stack">

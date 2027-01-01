@@ -2,7 +2,11 @@ import { useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
-import { requestRunnerScroll } from "@/lib/runnerScroll";
+import {
+  clearRunnerScrollRequest,
+  isModifiedNavigationClick,
+  requestRunnerScroll,
+} from "@/lib/runnerScroll";
 import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
 import { LabSwitch } from "./LabSwitch";
@@ -31,6 +35,13 @@ export function Layout() {
   useEffect(() => {
     trackReferralVisit();
   }, []);
+
+  useEffect(() => {
+    // Abandoned guestbook navigations must not leave a stale scroll request.
+    if (!pathname.startsWith("/gallery")) {
+      clearRunnerScrollRequest();
+    }
+  }, [pathname]);
 
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => {
@@ -121,7 +132,8 @@ export function Layout() {
               <li>
                 <Link
                   to={CONTACT.guestbook.href}
-                  onClick={() => {
+                  onClick={(event) => {
+                    if (isModifiedNavigationClick(event)) return;
                     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                     requestRunnerScroll();
                   }}

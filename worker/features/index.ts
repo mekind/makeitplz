@@ -87,8 +87,9 @@ featureRoutes.put("/:feature/kv/:key", async (c) => {
   const body = await readJson(c);
   await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
   const actor = await ipHash(c);
-  await consumeRateLimit(c.env.DB, "f:global", actor, globalWriteRules(new Date()));
+  // Per-feature first so a capped feature cannot burn the shared daily budget.
   await consumeRateLimit(c.env.DB, `f:${featureId}`, actor, featureRateRules(new Date()));
+  await consumeRateLimit(c.env.DB, "f:global", actor, globalWriteRules(new Date()));
   if (typeof body.value !== "string") {
     throw new HttpError(400, "저장할 값을 확인해 주세요.", "invalid");
   }
@@ -104,8 +105,9 @@ featureRoutes.post("/:feature/kv/:key/increment", async (c) => {
   const body = await readJson(c).catch(() => ({} as Record<string, unknown>));
   await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
   const actor = await ipHash(c);
-  await consumeRateLimit(c.env.DB, "f:global", actor, globalWriteRules(new Date()));
+  // Per-feature first so a capped feature cannot burn the shared daily budget.
   await consumeRateLimit(c.env.DB, `f:${featureId}`, actor, featureRateRules(new Date()));
+  await consumeRateLimit(c.env.DB, "f:global", actor, globalWriteRules(new Date()));
   if (body.delta !== undefined && body.delta !== 1) {
     throw new HttpError(400, "한 번에 1만 늘릴 수 있어요.", "invalid");
   }

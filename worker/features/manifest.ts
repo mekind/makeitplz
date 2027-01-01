@@ -49,7 +49,8 @@ export function manifestById(id: string): FeatureManifest | undefined {
 export function isPublicFeatureApi(id: string, env: MakeItPlzEnv): boolean {
   const manifest = manifestById(id);
   if (!manifest) return false;
-  if (env.ENVIRONMENT === "production" && !manifest.publicInProduction) return false;
+  // Fail closed: missing / unknown ENVIRONMENT hides non-public features (e.g. `_template`).
+  if (!manifest.publicInProduction && env.ENVIRONMENT !== "development") return false;
   return true;
 }
 

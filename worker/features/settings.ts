@@ -63,14 +63,22 @@ export async function listFeatureOffIds(env: MakeItPlzEnv, cache?: SettingsCache
 }
 
 export async function setFeatureOff(env: MakeItPlzEnv, featureId: string, off: boolean): Promise<void> {
-  await writeSetting(env, featureOffKey(featureId), off ? "1" : "0");
   const db = getDb(env.DB);
-  await db.insert(adminAudit).values({
-    action: "feature_off",
-    targetId: featureId,
-    detail: off ? "off" : "on",
-    createdAt: new Date().toISOString(),
-  });
+  const key = featureOffKey(featureId);
+  const value = off ? "1" : "0";
+  // Setting + audit must commit together so the toggle and log cannot diverge.
+  await db.batch([
+    db.insert(settings).values({ key, value }).onConflictDoUpdate({
+      target: settings.key,
+      set: { value },
+    }),
+    db.insert(adminAudit).values({
+      action: "feature_off",
+      targetId: featureId,
+      detail: off ? "off" : "on",
+      createdAt: new Date().toISOString(),
+    }),
+  ]);
 }
 
 export async function readLlmMonthlyBudget(env: MakeItPlzEnv, cache: SettingsCache): Promise<number> {

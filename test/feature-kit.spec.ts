@@ -148,6 +148,80 @@ describe("feature kit — routes", () => {
     expect(res.status).toBe(404);
   });
 
+  it("hides _template when ENVIRONMENT is missing or unknown", async () => {
+    const unset = { ...env, ENVIRONMENT: undefined };
+    const unknown = { ...env, ENVIRONMENT: "staging" };
+    expect((await call("/api/f/_template/kv/demo_counter", {}, {}, unset)).status).toBe(404);
+    expect((await call("/api/f/_template/kv/demo_counter", {}, {}, unknown)).status).toBe(404);
+  });
+
+  it("keeps kill-switch setting and admin_audit in one D1 batch", async () => {
+    const base = env.DB;
+    let batches = 0;
+    env.DB = {
+      prepare: (sql: string) => base.prepare(sql),
+      batch: async (statements: unknown[]) => {
+        batches += 1;
+        if (batches === 1) throw new Error("simulated kill-switch batch failure");
+        return base.batch(statements as never);
+      },
+      exec: (sql: string) => base.exec(sql),
+    } as unknown as D1Database;
+
+    const failed = await call("/api/admin/features/_template", {
+      method: "POST",
+      body: JSON.stringify({ off: true }),
+    });
+    expect(failed.status).toBe(500);
+    expect(sqlite.prepare("SELECT value FROM settings WHERE key=?").get("feature_off:_template")).toBeUndefined();
+    expect(sqlite.prepare("SELECT count(*) AS n FROM admin_audit WHERE action=?").get("feature_off")).toEqual({
+      n: 0,
+    });
+
+    env.DB = base;
+    const ok = await call("/api/admin/features/_template", {
+      method: "POST",
+      body: JSON.stringify({ off: true }),
+    });
+    expect(ok.status).toBe(200);
+    expect(sqlite.prepare("SELECT value FROM settings WHERE key=?").get("feature_off:_template")).toEqual({
+      value: "1",
+    });
+    expect(sqlite.prepare("SELECT count(*) AS n FROM admin_audit WHERE action=?").get("feature_off")).toEqual({
+      n: 1,
+    });
+  });
+
+  it("does not consume the global write cap when the feature bucket is already full", async () => {
+    const nowIso = new Date().toISOString();
+    const probe = await call("/api/f/_template/kv/demo_counter/increment", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    expect([200, 429]).toContain(probe.status);
+    const actors = sqlite.prepare("SELECT DISTINCT actor_hash FROM rate_limits WHERE action=?").all("f:_template") as {
+      actor_hash: string;
+    }[];
+    const actor = actors[0]?.actor_hash;
+    expect(actor).toBeTruthy();
+    sqlite.prepare("DELETE FROM rate_limits WHERE action IN (?, ?)").run("f:_template", "f:global");
+    for (let i = 0; i < 40; i++) {
+      sqlite.prepare("INSERT INTO rate_limits (action, actor_hash, created_at) VALUES (?, ?, ?)").run(
+        "f:_template",
+        actor,
+        nowIso,
+      );
+    }
+    const limited = await call("/api/f/_template/kv/demo_counter/increment", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    expect(limited.status).toBe(429);
+    expect(
+      sqlite.prepare("SELECT count(*) AS n FROM rate_limits WHERE action=? AND actor_hash=?").get("f:global", actor),
+    ).toEqual({ n: 0 });
+  });
+
   it("returns 410 when the feature kill switch is on", async () => {
     const toggled = await call("/api/admin/features/_template", {
       method: "POST",
