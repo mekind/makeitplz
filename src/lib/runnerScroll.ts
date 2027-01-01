@@ -202,6 +202,13 @@ export function peekSavedScrollPosition(locationKey: string): number | undefined
   return scrollByLocationKey.get(storageKey(locationKey));
 }
 
+/** Copy a previously recorded offset onto a new location.key without reading scrollY. */
+export function carryScrollPosition(fromKey: string, toKey: string): void {
+  const saved = peekSavedScrollPosition(fromKey);
+  if (saved === undefined) return;
+  rememberScrollPosition(toKey, saved);
+}
+
 export function setActiveScrollKey(locationKey: string): void {
   activeScrollKey = locationKey;
 }
@@ -276,12 +283,10 @@ export function installScrollRecorder(): () => void {
 
   host.addEventListener("scroll", onScroll, { passive: true });
   host.addEventListener("popstate", onHistoryChange);
-  host.addEventListener("hashchange", onHistoryChange);
   recorderInstalled = true;
   return () => {
     host.removeEventListener?.("scroll", onScroll);
     host.removeEventListener?.("popstate", onHistoryChange);
-    host.removeEventListener?.("hashchange", onHistoryChange);
     recorderInstalled = false;
   };
 }

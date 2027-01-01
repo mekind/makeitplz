@@ -3,6 +3,7 @@ import {
   GUESTBOOK_PATH,
   bindPendingRunnerScroll,
   canDocumentFeatureLandingScroll,
+  carryScrollPosition,
   clearRunnerScrollRequest,
   clearRunnerScrollRequestFor,
   consumeDocumentFeatureLandingScroll,
@@ -225,6 +226,12 @@ describe("browser Back scroll restore", () => {
       }),
     ).toEqual({ type: "pop-restore", y: 0 });
     expect(hasPendingRunnerScroll()).toBe(false);
+  });
+
+  it("carries a preserved offset onto the next location.key", () => {
+    rememberScrollPosition("k-pomodoro", 180);
+    carryScrollPosition("k-pomodoro", "k-pet");
+    expect(peekSavedScrollPosition("k-pet")).toBe(180);
   });
 
   it("does not overwrite a saved offset from a navigation-time scrollY", () => {

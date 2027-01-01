@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigationType } from "react-rou
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
 import {
+  carryScrollPosition,
   hasClientNavigationStarted,
   installScrollRecorder,
   isModifiedNavigationClick,
@@ -86,6 +87,10 @@ export function Layout() {
       return () => {
         cancel();
       };
+    }
+    if (action.type === "preserve" && previous?.key) {
+      // Same-section navigation can keep a non-zero Y without firing scroll.
+      carryScrollPosition(previous.key, location.key);
     }
     resumeScrollRecording();
   }, [location.key, location.pathname, location.hash, navigationType]);

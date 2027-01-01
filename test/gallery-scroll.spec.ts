@@ -40,6 +40,7 @@ describe("gallery runner scroll guards", () => {
     expect(layout).toMatch(/pauseScrollRecording/);
     expect(layout).toMatch(/hasClientNavigationStarted/);
     expect(layout).toMatch(/location\.hash/);
+    expect(layout).toMatch(/carryScrollPosition/);
     expect(main).toMatch(/enableManualScrollRestoration/);
     expect(scroll).toMatch(/scrollRestoration = "manual"/);
     expect(gallery).toMatch(/navigationType === "POP"/);
