@@ -378,6 +378,23 @@ describe("browser Back scroll restore", () => {
     ).toEqual({ type: "preserve" });
   });
 
+  it("treats a first raw hash move as preserve so the settled offset can be recorded", () => {
+    rememberScrollPosition("default", 240);
+    expect(
+      routeChangeScrollAction({
+        navigationType: "POP",
+        pathname: "/gallery",
+        locationKey: "default",
+        previousPathname: "/gallery",
+        previousLocationKey: "default",
+        hash: "#main",
+        previousHash: "",
+        rawHistoryEntry: true,
+      }),
+    ).toEqual({ type: "preserve" });
+    expect(peekSavedScrollPosition("default")).toBe(240);
+  });
+
   it("does not restore the default key when a raw skip-link hash entry is popped in", () => {
     rememberScrollPosition("default", 0);
     expect(

@@ -40,6 +40,7 @@ describe("gallery runner scroll guards", () => {
     expect(layout).toMatch(/pauseScrollRecording/);
     expect(layout).toMatch(/markRouteScrollHandled/);
     expect(layout).toMatch(/hasClientNavigationStarted/);
+    expect(layout).toMatch(/previous\.hash !== location\.hash/);
     expect(layout).toMatch(/location\.hash/);
     expect(layout).toMatch(/carryScrollPosition/);
     expect(layout).toMatch(/hashOnly/);

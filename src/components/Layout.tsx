@@ -53,7 +53,16 @@ export function Layout() {
 
   useLayoutEffect(() => {
     const previous = previousLocation.current;
-    if (previous && previous.key !== location.key) markClientNavigation();
+    // Raw hash entries reuse location.key "default", so a first skip-link move
+    // must count as client navigation even when the key does not change.
+    if (
+      previous &&
+      (previous.key !== location.key ||
+        previous.pathname !== location.pathname ||
+        previous.hash !== location.hash)
+    ) {
+      markClientNavigation();
+    }
 
     pauseScrollRecording();
     markRouteScrollHandled();
