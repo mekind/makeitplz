@@ -210,11 +210,10 @@ export function pauseScrollRecording(): void {
   recordingScroll = false;
 }
 
-export function resumeScrollRecording(opts?: { preserveSaved?: boolean }): void {
+export function resumeScrollRecording(_opts?: { preserveSaved?: boolean }): void {
+  // Do not read scrollY here: a route or hash change may already have moved it.
+  // The leaving offset was recorded by the scroll listener before navigation.
   recordingScroll = true;
-  // An incomplete restore must not replace the original offset with a clamped Y.
-  if (opts?.preserveSaved) return;
-  if (activeScrollKey) rememberScrollPosition(activeScrollKey, currentScrollY());
 }
 
 export function isRecordingScroll(): boolean {
@@ -229,16 +228,9 @@ export function hasClientNavigationStarted(): boolean {
   return clientNavigationStarted;
 }
 
-/** Hash-only history updates keep the same location.key and must not freeze recording. */
-export function shouldPauseRecordingOnPop(nextKey: string | null | undefined): boolean {
-  if (!nextKey || !activeScrollKey) return true;
-  return nextKey !== activeScrollKey;
-}
-
-function historyLocationKey(): string | null {
-  const hist = (globalThis as { history?: { state?: { key?: string } | null } }).history;
-  const key = hist?.state?.key;
-  return typeof key === "string" && key.length > 0 ? key : "default";
+/** Pause on every popstate so a transition scroll cannot overwrite the leaving entry. */
+export function shouldPauseRecordingOnPop(_nextKey?: string | null): boolean {
+  return true;
 }
 
 function recordActiveScroll(): void {
@@ -276,20 +268,20 @@ export function installScrollRecorder(): () => void {
     });
   };
 
-  const onPopState = () => {
-    // Pause before React paints the restored route so Back cannot overwrite
-    // the leaving page with a clamped or in-between scrollY.
-    // Same-key hash changes (skip link, in-page anchors) are not Back/Forward.
-    if (!shouldPauseRecordingOnPop(historyLocationKey())) return;
+  const onHistoryChange = () => {
+    // Pause before React paints so Back/hash transitions cannot overwrite
+    // the leaving entry. Layout resumes recording after it handles the route.
     pauseScrollRecording();
   };
 
   host.addEventListener("scroll", onScroll, { passive: true });
-  host.addEventListener("popstate", onPopState);
+  host.addEventListener("popstate", onHistoryChange);
+  host.addEventListener("hashchange", onHistoryChange);
   recorderInstalled = true;
   return () => {
     host.removeEventListener?.("scroll", onScroll);
-    host.removeEventListener?.("popstate", onPopState);
+    host.removeEventListener?.("popstate", onHistoryChange);
+    host.removeEventListener?.("hashchange", onHistoryChange);
     recorderInstalled = false;
   };
 }
@@ -434,15 +426,16 @@ export function routeChangeScrollAction(input: {
   previousLocationKey?: string | null;
   hash?: string | null;
   previousHash?: string | null;
+  /** True when the history entry was created outside React Router, e.g. href="#main". */
+  rawHistoryEntry?: boolean;
 }): RouteScrollAction {
   const hashOnly =
     input.previousPathname != null &&
     input.previousPathname === input.pathname &&
     (input.previousHash ?? "") !== (input.hash ?? "");
-  if (hashOnly && input.navigationType !== "POP") {
-    return { type: "preserve" };
-  }
-  if (hashOnly && input.previousLocationKey === input.locationKey) {
+  // Raw hash entries reuse location.key "default". Restoring that key would
+  // undo the anchor scroll and can clobber the previous page's saved offset.
+  if (hashOnly && (input.navigationType !== "POP" || input.rawHistoryEntry || input.previousLocationKey === input.locationKey)) {
     return { type: "preserve" };
   }
 

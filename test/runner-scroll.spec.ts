@@ -276,11 +276,13 @@ describe("browser Back scroll restore", () => {
     setActiveScrollKey("k-plaza");
     resumeScrollRecording({ preserveSaved: true });
     expect(peekSavedScrollPosition("k-plaza")).toBe(600);
+    resumeScrollRecording();
+    expect(peekSavedScrollPosition("k-plaza")).toBe(600);
   });
 
-  it("does not pause recording for a same-key hash popstate", () => {
+  it("pauses recording on every popstate, including shared default keys", () => {
     setActiveScrollKey("default");
-    expect(shouldPauseRecordingOnPop("default")).toBe(false);
+    expect(shouldPauseRecordingOnPop("default")).toBe(true);
     expect(shouldPauseRecordingOnPop("k-next")).toBe(true);
   });
 
@@ -294,6 +296,22 @@ describe("browser Back scroll restore", () => {
         previousLocationKey: "k-gallery",
         hash: "#main",
         previousHash: "",
+      }),
+    ).toEqual({ type: "preserve" });
+  });
+
+  it("does not restore the default key when a raw skip-link hash entry is popped in", () => {
+    rememberScrollPosition("default", 0);
+    expect(
+      routeChangeScrollAction({
+        navigationType: "POP",
+        pathname: "/gallery",
+        locationKey: "default",
+        previousPathname: "/gallery",
+        previousLocationKey: "k-gallery",
+        hash: "#main",
+        previousHash: "",
+        rawHistoryEntry: true,
       }),
     ).toEqual({ type: "preserve" });
   });

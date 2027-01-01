@@ -61,6 +61,7 @@ export function Layout() {
       previousLocationKey: previous?.key ?? null,
       hash: location.hash,
       previousHash: previous?.hash ?? null,
+      rawHistoryEntry: typeof window.history.state?.key !== "string",
     });
     previousLocation.current = { key: location.key, pathname: location.pathname, hash: location.hash };
     setActiveScrollKey(location.key);
