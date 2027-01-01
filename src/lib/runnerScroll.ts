@@ -24,6 +24,37 @@ let documentLandingScrollAvailable = detectDocumentLanding();
 
 /** Saved window.scrollY keyed by React Router location.key. */
 const scrollByLocationKey = new Map<string, number>();
+const SCROLL_STORE_KEY = "makeitplz.scrollY";
+let scrollStoreLoaded = false;
+
+function loadScrollStore(): void {
+  if (scrollStoreLoaded) return;
+  scrollStoreLoaded = true;
+  try {
+    const raw = (globalThis as { sessionStorage?: { getItem(key: string): string | null } }).sessionStorage?.getItem(
+      SCROLL_STORE_KEY,
+    );
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        scrollByLocationKey.set(key, Math.max(0, value));
+      }
+    }
+  } catch {
+    // Ignore corrupt session data and keep an empty in-memory map.
+  }
+}
+
+function persistScrollStore(): void {
+  try {
+    (
+      globalThis as { sessionStorage?: { setItem(key: string, value: string): void } }
+    ).sessionStorage?.setItem(SCROLL_STORE_KEY, JSON.stringify(Object.fromEntries(scrollByLocationKey)));
+  } catch {
+    // Private mode / quota — in-memory map is enough for same-tab SPA nav.
+  }
+}
 
 type EventHost = {
   dispatchEvent?: (event: { type: string }) => void;
@@ -126,10 +157,13 @@ export function consumeDocumentFeatureLandingScroll(): void {
 }
 
 export function rememberScrollPosition(locationKey: string, y: number): void {
+  loadScrollStore();
   scrollByLocationKey.set(locationKey, Math.max(0, y));
+  persistScrollStore();
 }
 
 export function peekSavedScrollPosition(locationKey: string): number | undefined {
+  loadScrollStore();
   return scrollByLocationKey.get(locationKey);
 }
 
@@ -161,7 +195,7 @@ export function restoreScrollWhenReady(
   },
 ): () => void {
   const host = globalThis as unknown as DomHost;
-  const maxTries = opts?.maxTries ?? 24;
+  const maxTries = opts?.maxTries ?? 120;
   const getScrollHeight =
     opts?.getScrollHeight ?? (() => host.document?.documentElement?.scrollHeight ?? 0);
   const getViewportHeight = opts?.getViewportHeight ?? (() => host.innerHeight ?? 0);
@@ -213,6 +247,14 @@ export function resetRunnerScrollForTests(opts?: { documentLanding?: boolean }):
   pending = null;
   documentLandingScrollAvailable = opts?.documentLanding ?? false;
   scrollByLocationKey.clear();
+  scrollStoreLoaded = true;
+  try {
+    (globalThis as { sessionStorage?: { removeItem(key: string): void } }).sessionStorage?.removeItem(
+      SCROLL_STORE_KEY,
+    );
+  } catch {
+    // Tests may not provide sessionStorage.
+  }
 }
 
 /**
@@ -229,6 +271,11 @@ export function routeChangeScrollAction(input: {
   previousLocationKey?: string | null;
   scrollY?: number;
 }): RouteScrollAction {
+  // Always remember the page being left — Back and Forward are both POP.
+  if (input.previousLocationKey != null && typeof input.scrollY === "number") {
+    rememberScrollPosition(input.previousLocationKey, input.scrollY);
+  }
+
   if (input.navigationType === "POP") {
     // Back/Forward must not honor a leftover guestbook request.
     clearRunnerScrollRequest();
@@ -239,10 +286,6 @@ export function routeChangeScrollAction(input: {
 
   // Any in-app PUSH/REPLACE ends the document-load landing window.
   documentLandingScrollAvailable = false;
-
-  if (input.previousLocationKey != null && typeof input.scrollY === "number") {
-    rememberScrollPosition(input.previousLocationKey, input.scrollY);
-  }
 
   if (bindPendingRunnerScroll(input.pathname, input.locationKey)) {
     return { type: "guestbook-bind" };

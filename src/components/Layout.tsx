@@ -4,6 +4,7 @@ import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
 import {
   isModifiedNavigationClick,
+  rememberScrollPosition,
   requestRunnerScroll,
   restoreScrollWhenReady,
   routeChangeScrollAction,
@@ -41,9 +42,18 @@ export function Layout() {
   }, []);
 
   useEffect(() => {
-    if ("scrollRestoration" in history) {
-      history.scrollRestoration = "manual";
-    }
+    const snapshot = () => {
+      const previous = previousLocation.current;
+      if (!previous) return;
+      rememberScrollPosition(previous.key, window.scrollY);
+    };
+    // Capture before the destination renders and clamps a short loading page.
+    document.addEventListener("click", snapshot, true);
+    window.addEventListener("popstate", snapshot);
+    return () => {
+      document.removeEventListener("click", snapshot, true);
+      window.removeEventListener("popstate", snapshot);
+    };
   }, []);
 
   useEffect(() => {
@@ -54,7 +64,8 @@ export function Layout() {
       locationKey: location.key,
       previousPathname: previous?.pathname ?? null,
       previousLocationKey: previous?.key ?? null,
-      scrollY: window.scrollY,
+      // Prefer the pre-navigation snapshot; do not re-save a clamped offset.
+      scrollY: undefined,
     });
     previousLocation.current = { key: location.key, pathname: location.pathname };
 

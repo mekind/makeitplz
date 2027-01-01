@@ -263,6 +263,28 @@ describe("browser Back scroll restore", () => {
     cancel();
   });
 
+  it("saves the page left by Back so Forward can restore it", () => {
+    rememberScrollPosition("k-plaza", 600);
+    expect(
+      routeChangeScrollAction({
+        navigationType: "POP",
+        pathname: "/",
+        locationKey: "k-plaza",
+        previousPathname: "/gallery",
+        previousLocationKey: "k-museum",
+        scrollY: 240,
+      }),
+    ).toEqual({ type: "pop-restore", y: 600 });
+    expect(peekSavedScrollPosition("k-museum")).toBe(240);
+    expect(
+      routeChangeScrollAction({
+        navigationType: "POP",
+        pathname: "/gallery",
+        locationKey: "k-museum",
+      }),
+    ).toEqual({ type: "pop-restore", y: 240 });
+  });
+
   it("remembers scroll before leaving on PUSH and restores it on Back", () => {
     expect(
       routeChangeScrollAction({
