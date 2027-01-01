@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
+import { requestRunnerScroll } from "@/lib/runnerScroll";
 import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
 import { LabSwitch } from "./LabSwitch";
@@ -120,6 +121,7 @@ export function Layout() {
                   to={CONTACT.guestbook.href}
                   onClick={() => {
                     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+                    requestRunnerScroll();
                   }}
                 >
                   {CONTACT.guestbook.label}

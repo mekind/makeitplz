@@ -7,6 +7,7 @@ import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
 import { featureById, featuresNotOff, type FeatureModule } from "@/features/registry";
 import { OperatorBadge } from "@/components/OperatorBadge";
 import { api } from "@/lib/api";
+import { RUNNER_SCROLL_EVENT, hasPendingRunnerScroll, takePendingRunnerScroll } from "@/lib/runnerScroll";
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
@@ -66,12 +67,35 @@ export function Gallery() {
     }
   }, [featureId, offIds, navigate, statusReady]);
 
+  const [runnerScrollTick, setRunnerScrollTick] = useState(0);
+
   useEffect(() => {
-    if (!featureId || window.innerWidth >= 1280) return;
+    const bump = () => setRunnerScrollTick((tick) => tick + 1);
+    window.addEventListener(RUNNER_SCROLL_EVENT, bump);
+    // Pick up a footer click that fired before this page mounted.
+    if (hasPendingRunnerScroll()) bump();
+    return () => window.removeEventListener(RUNNER_SCROLL_EVENT, bump);
+  }, []);
+
+  useEffect(() => {
+    if (statusState === "loading") return;
+    const fromFooter = hasPendingRunnerScroll();
+    if (!fromFooter && !featureId) return;
     // Include ~900px widths where the guestbook form can sit below the fold
     // after an SPA navigation that keeps the previous scroll position.
-    document.getElementById("runner")?.scrollIntoView({ block: "start" });
-  }, [featureId]);
+    // Wait until status settles so the feature list has laid out above #runner.
+    if (!fromFooter && window.innerWidth >= 1280) return;
+    const frame = window.requestAnimationFrame(() => {
+      takePendingRunnerScroll();
+      const runner = document.getElementById("runner");
+      if (!runner) return;
+      const header = document.querySelector(".site-header");
+      const offset = (header instanceof HTMLElement ? header.getBoundingClientRect().height : 56) + 12;
+      const top = runner.getBoundingClientRect().top + window.scrollY - offset;
+      window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [featureId, statusState, runnerScrollTick, visible.length]);
 
   return (
     <div className="stack">
