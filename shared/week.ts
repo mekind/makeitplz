@@ -14,7 +14,7 @@ export const SCHEDULE = {
   final: true,
   launchDate: "2027-01-04",
   /** 런칭 전 광장은 2026-12-28 회차를 보여 주고, 이 시각에 1회차로 넘어갑니다. */
-  launchPlazaAt: "2027-01-03T12:00:00.000Z",
+  launchPlazaAt: "2027-01-02T03:00:00.000Z",
   firstCloseDate: "2027-01-08",
   closeWeekday: 5,
   closeHour: 23,
@@ -129,20 +129,29 @@ function shipTargetAfter(close: Date, nextClose: Date): Date {
   return kstInstant(start.year, start.month, start.day, SCHEDULE.shipHour, SCHEDULE.shipMinute, 0);
 }
 
+function preLaunchMondayId(): string {
+  const launchMonday = parseMondayId(SCHEDULE.launchDate);
+  return formatId(addDays(launchMonday.year, launchMonday.month, launchMonday.day, -7));
+}
+
 function legacyWeekTimes(monday: Ymd): Pick<
   WeekView,
   "id" | "label" | "startsAt" | "voteDeadlineAt" | "shipsAt" | "shipDeadlineAt" | "switchesAt"
 > {
   const friday = addDays(monday.year, monday.month, monday.day, 4);
   const sunday = sundayOfMonday(monday);
+  const id = formatId(monday);
+  const sundayShip = kstInstant(sunday.year, sunday.month, sunday.day, 21, 0, 0).toISOString();
+  // 런칭 직전 회차는 광장 전환·표시를 launchPlazaAt에 맞춥니다.
+  const switchAt = id === preLaunchMondayId() ? SCHEDULE.launchPlazaAt : sundayShip;
   return {
-    id: formatId(monday),
+    id,
     label: `${monday.year}.${pad(monday.month)}.${pad(monday.day)} 주`,
     startsAt: kstInstant(monday.year, monday.month, monday.day, 0, 0, 0).toISOString(),
     voteDeadlineAt: kstInstant(friday.year, friday.month, friday.day, 23, 59, 59).toISOString(),
-    shipsAt: kstInstant(sunday.year, sunday.month, sunday.day, 21, 0, 0).toISOString(),
-    shipDeadlineAt: kstInstant(sunday.year, sunday.month, sunday.day, 21, 0, 0).toISOString(),
-    switchesAt: kstInstant(sunday.year, sunday.month, sunday.day, 21, 0, 0).toISOString(),
+    shipsAt: switchAt,
+    shipDeadlineAt: switchAt,
+    switchesAt: switchAt,
   };
 }
 
@@ -156,7 +165,10 @@ function launchWeekTimes(monday: Ymd): Pick<
   const nextClose = closeInstantOn(closeDateForMonday(nextMonday));
   const shipsAt = shipTargetAfter(close, nextClose);
   const isFirst = formatId(monday) === SCHEDULE.launchDate;
-  const windowStart = isFirst ? monday : addDays(closeDay.year, closeDay.month, closeDay.day, -6);
+  const launchParts = kstParts(new Date(SCHEDULE.launchPlazaAt));
+  const windowStart = isFirst
+    ? { year: launchParts.year, month: launchParts.month, day: launchParts.day }
+    : addDays(closeDay.year, closeDay.month, closeDay.day, -6);
   const startsAt = isFirst
     ? SCHEDULE.launchPlazaAt
     : kstInstant(windowStart.year, windowStart.month, windowStart.day, 0, 0, 0).toISOString();
@@ -336,12 +348,14 @@ export function trialShipIso(round: number): string {
   return weekTimesFromMondayId(formatId(monday)).shipsAt;
 }
 
-/** Hall display: voting window, or "1월 4일 주" for pre-launch labels. */
+/** Hall display: voting window for launch rounds, or "M월 D일 주" for pre-launch labels. */
 export function formatWeekLabelKo(labelOrIso: string | null | undefined): string {
   if (!labelOrIso) return "";
   if (/^\d{1,2}\/\d{1,2}–\d{1,2}\/\d{1,2}$/.test(labelOrIso)) return labelOrIso;
   const fromLabel = labelOrIso.match(/^(\d{4})\.(\d{2})\.(\d{2})\s*주$/);
   if (fromLabel) {
+    const id = `${fromLabel[1]}-${fromLabel[2]}-${fromLabel[3]}`;
+    if (isLaunchWeekId(id)) return weekTimesFromMondayId(id).label;
     return `${Number(fromLabel[2])}월 ${Number(fromLabel[3])}일 주`;
   }
   const fromId = labelOrIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);

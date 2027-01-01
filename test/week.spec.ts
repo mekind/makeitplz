@@ -55,6 +55,7 @@ describe("KST week clock", () => {
     expect(week.id).toBe("2026-12-21");
     expect(week.voteOpen).toBe(false);
     expect(submissionWeek(new Date("2026-12-26T03:00:00.000Z")).id).toBe("2027-01-04");
+    expect(submissionWeek(new Date("2027-01-02T02:59:59.000Z")).id).toBe("2027-01-04");
     expect(submissionWeek(new Date("2027-01-02T03:00:00.000Z")).id).toBe("2027-01-04");
   });
 
@@ -64,35 +65,47 @@ describe("KST week clock", () => {
     expect(week.voteOpen).toBe(false);
   });
 
-  it("keeps the plaza on 2026-12-28 until 2027-01-03 21:00 KST", () => {
-    const beforeJob = currentWeek(new Date("2027-01-03T11:00:00.000Z"));
+  it("keeps the plaza on 2026-12-28 until 2027-01-02 12:00 KST", () => {
+    const preLaunchWeek = weekTimesFromMondayId("2026-12-28");
+    expect(preLaunchWeek.switchesAt).toBe(SCHEDULE.launchPlazaAt);
+    expect(preLaunchWeek.shipsAt).toBe(SCHEDULE.launchPlazaAt);
+
+    const beforeJob = currentWeek(new Date("2027-01-02T02:00:00.000Z")); // 11:00 KST
     expect(beforeJob.id).toBe("2026-12-28");
     expect(beforeJob.voteOpen).toBe(false);
-    expect(isPreLaunch(new Date("2027-01-03T11:00:00.000Z"))).toBe(true);
+    expect(beforeJob.switchesAt).toBe("2027-01-02T03:00:00.000Z");
+    expect(isPreLaunch(new Date("2027-01-02T02:59:59.000Z"))).toBe(true);
     expect(preLaunchStatusText()).toContain("런칭 준비 중");
-    expect(preLaunchStatusText()).toContain("1/3(일) 21:00 KST");
+    expect(preLaunchStatusText()).toBe("런칭 준비 중 · 1회차 투표 1/2(토) 12:00 KST 시작");
     expect(preLaunchVoteMessage()).toContain("1회차 투표는");
-    expect(preLaunchVoteMessage()).toContain("21:00 KST");
-    const switched = currentWeek(new Date("2027-01-03T12:00:00.000Z"));
+    expect(preLaunchVoteMessage()).toContain("12:00 KST");
+
+    const stillClosed = currentWeek(new Date("2027-01-02T02:59:59.000Z"));
+    expect(stillClosed.id).toBe("2026-12-28");
+    expect(stillClosed.voteOpen).toBe(false);
+
+    const switched = currentWeek(new Date("2027-01-02T03:00:00.000Z"));
     expect(switched.id).toBe("2027-01-04");
     expect(switched.voteOpen).toBe(true);
+    expect(switched.startsAt).toBe("2027-01-02T03:00:00.000Z");
     expect(switched.voteDeadlineAt).toBe("2027-01-08T14:59:59.000Z");
-    expect(switched.label).toBe("1/4–1/8");
-    expect(isPreLaunch(new Date("2027-01-03T12:00:00.000Z"))).toBe(false);
+    expect(switched.label).toBe("1/2–1/8");
+    expect(isPreLaunch(new Date("2027-01-02T03:00:00.000Z"))).toBe(false);
   });
 
   it("derives Friday close, Thursday ship, and next Friday deadline from SCHEDULE", () => {
     expect(SCHEDULE.final).toBe(true);
     expect(SCHEDULE.firstCloseDate).toBe("2027-01-08");
     expect(SCHEDULE.closeWeekday).toBe(5);
+    expect(SCHEDULE.launchPlazaAt).toBe("2027-01-02T03:00:00.000Z");
     const rounds = [
       {
         id: "2027-01-04",
-        startsAt: "2027-01-03T12:00:00.000Z",
+        startsAt: "2027-01-02T03:00:00.000Z",
         close: "2027-01-08T14:59:59.000Z",
         ship: "2027-01-14T12:00:00.000Z",
         deadline: "2027-01-15T14:59:59.000Z",
-        label: "1/4–1/8",
+        label: "1/2–1/8",
       },
       {
         id: "2027-01-11",
@@ -135,8 +148,8 @@ describe("KST week clock", () => {
 
   it("hands off at Saturday 00:00 KST after each Friday close through 2/5", () => {
     const points: Array<[string, string, boolean]> = [
-      ["2027-01-03T11:59:59.000Z", "2026-12-28", false],
-      ["2027-01-03T12:00:00.000Z", "2027-01-04", true],
+      ["2027-01-02T02:59:59.000Z", "2026-12-28", false],
+      ["2027-01-02T03:00:00.000Z", "2027-01-04", true],
       ["2027-01-08T14:59:59.000Z", "2027-01-04", true],
       ["2027-01-08T15:00:00.000Z", "2027-01-11", true],
       ["2027-01-15T14:59:59.000Z", "2027-01-11", true],
@@ -155,9 +168,9 @@ describe("KST week clock", () => {
   });
 
   it("renders plaza rules from the final schedule config", () => {
-    expect(PLAZA_RULES.summary).toBe("투표 4회 시험 운영(1/4~1/29) · 목요일 배포 목표 · 큰 기능은 축소 구현");
+    expect(PLAZA_RULES.summary).toBe("투표 4회 시험 운영(1/2~1/29) · 목요일 배포 목표 · 큰 기능은 축소 구현");
     expect(PLAZA_RULES.bullets[0]).toBe(
-      "시험 운영: 2027-01-04(월)~2027-01-29(금)에 투표를 4회 진행합니다. 첫 회차는 1/4~1/8의 5일이고, 첫 배포는 1/14(목), 마지막 배포는 2/4(목)이 목표입니다.",
+      "시험 운영: 2027-01-02(토)~2027-01-29(금)에 투표를 4회 진행합니다. 첫 회차는 1/2~1/8의 7일이고, 첫 배포는 1/14(목), 마지막 배포는 2/4(목)이 목표입니다.",
     );
     expect(PLAZA_RULES.bullets[1]).toContain("토요일부터 금요일까지");
     expect(PLAZA_RULES.bullets[1]).toContain("KST");
@@ -169,7 +182,7 @@ describe("KST week clock", () => {
   it("lets shipped and delayed headlines win over fallback building", () => {
     const base = {
       weekId: "2027-01-04",
-      weekLabel: "1/4–1/8",
+      weekLabel: "1/2–1/8",
       title: "차순위",
       proposalId: "b",
       featureId: "w00-pomodoro",
@@ -194,8 +207,9 @@ describe("KST week clock", () => {
   });
 
   it("formats hall week labels from the voting window", () => {
-    expect(formatWeekLabelKo("1/4–1/8")).toBe("1/4–1/8");
-    expect(formatWeekLabelKo("2027-01-04")).toBe("1/4–1/8");
+    expect(formatWeekLabelKo("1/2–1/8")).toBe("1/2–1/8");
+    expect(formatWeekLabelKo("2027-01-04")).toBe("1/2–1/8");
+    expect(formatWeekLabelKo("2027.01.04 주")).toBe("1/2–1/8");
     expect(formatWeekLabelKo("2026-12-28")).toBe("12월 28일 주");
   });
 });

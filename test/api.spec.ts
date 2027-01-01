@@ -1106,7 +1106,7 @@ describe("operator carry badge lineage", () => {
 });
 
 describe("late proposal approval", () => {
-  it("places approvals between Fri 23:59 and Sun 21:00 KST onto the next week", async () => {
+  it("places approvals before launchPlazaAt onto the first launch round", async () => {
     const db = getDb(env.DB);
     // prepareDb already created the 2026-12-28 week row (current week on Dec 30).
     await db.insert(proposals).values({
@@ -1123,12 +1123,12 @@ describe("late proposal approval", () => {
       createdAt: "2026-12-29T01:00:00.000Z",
     });
 
-    const saturday = new Date("2027-01-02T06:00:00.000Z"); // Sat 15:00 KST
-    expect(currentWeek(saturday).id).toBe("2026-12-28");
-    expect(currentWeek(saturday).voteOpen).toBe(false);
-    expect(submissionWeek(saturday).id).toBe("2027-01-04");
+    const beforeLaunch = new Date("2027-01-02T02:00:00.000Z"); // Sat 11:00 KST
+    expect(currentWeek(beforeLaunch).id).toBe("2026-12-28");
+    expect(currentWeek(beforeLaunch).voteOpen).toBe(false);
+    expect(submissionWeek(beforeLaunch).id).toBe("2027-01-04");
 
-    const result = await approveProposal(env, "pend-weekend", saturday);
+    const result = await approveProposal(env, "pend-weekend", beforeLaunch);
     expect(result.relocated).toBe(true);
     expect(result.placedInWeekId).toBe("2027-01-04");
     expect(result.proposal.status).toBe("voting");
@@ -1139,7 +1139,7 @@ describe("late proposal approval", () => {
     expect(row?.carryCount).toBe(0);
   });
 
-  it("places approvals after Sunday 21:00 KST onto the newly opened week", async () => {
+  it("places approvals after launchPlazaAt onto the newly opened week", async () => {
     const db = getDb(env.DB);
     await db.insert(proposals).values({
       id: "pend-after-ship",
@@ -1155,11 +1155,11 @@ describe("late proposal approval", () => {
       createdAt: "2026-12-29T01:00:00.000Z",
     });
 
-    const afterShip = new Date("2027-01-03T12:00:00.000Z"); // Sun 21:00 KST — rolls to next week
-    expect(currentWeek(afterShip).id).toBe("2027-01-04");
-    expect(submissionWeek(afterShip).id).toBe("2027-01-04");
+    const afterLaunch = new Date("2027-01-02T03:05:00.000Z"); // Sat 12:05 KST — round 1 open
+    expect(currentWeek(afterLaunch).id).toBe("2027-01-04");
+    expect(submissionWeek(afterLaunch).id).toBe("2027-01-04");
 
-    const result = await approveProposal(env, "pend-after-ship", afterShip);
+    const result = await approveProposal(env, "pend-after-ship", afterLaunch);
     expect(result.relocated).toBe(true);
     expect(result.placedInWeekId).toBe("2027-01-04");
     expect(result.proposal.carryCount).toBe(0);
@@ -2011,8 +2011,9 @@ describe("thursday ship cycle, overlap, and fallback", () => {
 });
 
 describe("pre-launch guards", () => {
-  const afterFridayClose = new Date("2027-01-02T15:00:00.000Z"); // 2027-01-03 00:00 KST-ish; after 1/1 23:59
-  const prelaunchNoon = new Date("2027-01-02T03:00:00.000Z"); // 2027-01-02 12:00 KST
+  const afterFridayClose = new Date("2027-01-02T02:00:00.000Z"); // Sat 11:00 KST — still pre-launch
+  const beforeLaunch = new Date("2027-01-02T02:59:59.000Z"); // Sat 11:59:59 KST
+  const atLaunch = new Date("2027-01-02T03:00:00.000Z"); // Sat 12:00:00 KST
 
   it("does not finalize or carry week 2026-12-28 after its Friday close", async () => {
     vi.setSystemTime(afterFridayClose);
@@ -2022,7 +2023,7 @@ describe("pre-launch guards", () => {
       label: "2026.12.28 주",
       startsAt: "2026-12-27T15:00:00.000Z",
       voteDeadlineAt: "2027-01-01T14:59:59.000Z",
-      shipsAt: "2027-01-03T12:00:00.000Z",
+      shipsAt: SCHEDULE.launchPlazaAt,
       carryProcessed: 0,
       finalized: 0,
     });
@@ -2055,13 +2056,13 @@ describe("pre-launch guards", () => {
     const created = await createProposal(
       env,
       { title: "사전 제안", detail: "", proposerName: "테스터" },
-      prelaunchNoon,
+      beforeLaunch,
     );
     expect(created.proposal.weekId).toBe("2027-01-04");
-    expect(submissionWeek(prelaunchNoon).id).toBe("2027-01-04");
+    expect(submissionWeek(beforeLaunch).id).toBe("2027-01-04");
   });
 
-  it("refuses votes on pre-launch week proposals with a friendly Korean message", async () => {
+  it("refuses votes before launchPlazaAt and accepts at the open instant", async () => {
     const db = getDb(env.DB);
     await db.insert(proposals).values({
       id: "seed-vote-block",
@@ -2076,13 +2077,30 @@ describe("pre-launch guards", () => {
       reportCount: 0,
       createdAt: "2026-12-28T02:00:00.000Z",
     });
-    await expect(toggleVote(env, "seed-vote-block", "voter-hash", "ip-hash", prelaunchNoon)).rejects.toMatchObject({
+    await db.insert(proposals).values({
+      id: "seed-vote-open",
+      weekId: "2027-01-04",
+      title: "투표 오픈 후보",
+      titleNorm: "투표 오픈 후보",
+      detail: "",
+      proposerName: "나",
+      status: "voting",
+      voteCount: 0,
+      carryCount: 0,
+      reportCount: 0,
+      createdAt: "2027-01-02T01:00:00.000Z",
+    });
+    await expect(toggleVote(env, "seed-vote-block", "voter-hash", "ip-hash", beforeLaunch)).rejects.toMatchObject({
       status: 409,
       code: "prelaunch_vote",
       message: preLaunchVoteMessage(),
     });
     expect(preLaunchVoteMessage()).toContain("1회차 투표");
-    expect(preLaunchVoteMessage()).toContain("21:00 KST");
+    expect(preLaunchVoteMessage()).toContain("12:00 KST");
+
+    expect(currentWeek(atLaunch).voteOpen).toBe(true);
+    const voted = await toggleVote(env, "seed-vote-open", "voter-hash-open", "ip-hash-open", atLaunch);
+    expect(voted.voted).toBe(true);
   });
 });
 
