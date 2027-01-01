@@ -194,5 +194,10 @@ export const RESULTS_X = {
 export const FOOTER_PRIVACY = {
   storage:
     "계정은 없고, 도배 방지용으로 IP를 해시해 짧게 보관합니다. 어느 채널로 들어왔는지는 날짜별 합계만 남겨요. 제안·방명록·투표 쿠키가 남을 수 있어요.",
+  /** Keep the cookie list from breaking after a middle dot. Visible copy stays the same. */
+  storageLead:
+    "계정은 없고, 도배 방지용으로 IP를 해시해 짧게 보관합니다. 어느 채널로 들어왔는지는 날짜별 합계만 남겨요.",
+  cookieList: "제안·방명록·투표 쿠키",
+  storageTrail: "가 남을 수 있어요.",
   deletion: "삭제·정정 요청은",
 } as const;

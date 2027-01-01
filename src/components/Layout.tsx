@@ -102,7 +102,9 @@ export function Layout() {
           </p>
           <p>{SITE_HEADLINE}</p>
           <p className="footer-privacy">
-            {FOOTER_PRIVACY.storage}{" "}
+            {FOOTER_PRIVACY.storageLead}{" "}
+            <span className="footer-nowrap">{FOOTER_PRIVACY.cookieList}</span>
+            {FOOTER_PRIVACY.storageTrail}{" "}
             <span className="footer-nowrap">{FOOTER_PRIVACY.deletion}</span>{" "}
             <span className="footer-nowrap">
               <a href={CONTACT.href} rel="noreferrer">

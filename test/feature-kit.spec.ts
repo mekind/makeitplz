@@ -9,7 +9,7 @@ import {
   filterOffFeatures,
   isGlobalPixelPetVisible,
 } from "../shared/featureKit";
-import { CONTACT } from "../shared/copy";
+import { CONTACT, FOOTER_PRIVACY } from "../shared/copy";
 import app from "../worker/app";
 import type { MakeItPlzEnv } from "../worker/env";
 import { assertLlmAllowed } from "../worker/features/llm";
@@ -299,6 +299,14 @@ describe("feature kit — client hide + LLM guard", () => {
     expect(CONTACT.threadsDm.label).not.toMatch(/\bDM\b/);
     expect(CONTACT.xDm.href).toBe("https://x.com/makeitplzsite");
     expect(CONTACT.threadsDm.href).toBe("https://www.threads.net/@makeitplzsite");
+  });
+
+  it("keeps footer privacy copy and groups phrases that must not break", () => {
+    expect(FOOTER_PRIVACY.storage).toBe(
+      `${FOOTER_PRIVACY.storageLead} ${FOOTER_PRIVACY.cookieList}${FOOTER_PRIVACY.storageTrail}`,
+    );
+    expect(FOOTER_PRIVACY.cookieList).toBe("제안·방명록·투표 쿠키");
+    expect(FOOTER_PRIVACY.deletion).toBe("삭제·정정 요청은");
   });
 
   it("blocks LLM calls when monthly budget is 0 (default)", async () => {

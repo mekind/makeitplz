@@ -167,6 +167,12 @@ svg { display: block; }
 .footer-nowrap {
   white-space: nowrap;
 }
+.footer-privacy a {
+  display: inline;
+  min-width: 0;
+  min-height: 0;
+  vertical-align: baseline;
+}
 .footer-source a,
 .footer-results-x a,
 .footer-contact a,
