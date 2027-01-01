@@ -4,9 +4,10 @@ import {
   isOperatorProposalId,
   PLAZA_RULES,
   PROPOSAL_APPROVAL_COPY,
+  ROUND_1_THEME_NEXT_NOTE,
   shareDescription,
 } from "../shared/copy";
-import { ROUND_THEMES, roundTheme } from "../shared/themes";
+import { ROUND_THEMES, roundTheme, roundThemeNextNote } from "../shared/themes";
 import { buildCardHeadline } from "../shared/buildCard";
 import {
   currentWeek,
@@ -227,9 +228,12 @@ describe("KST week clock", () => {
   it("locks approval helper copy and round-1 theme", () => {
     expect(PROPOSAL_APPROVAL_COPY.on).toBe("확인 후 광장에 공개돼요");
     expect(PROPOSAL_APPROVAL_COPY.off).toBe("바로 광장에 올라가요");
-    expect(ROUND_THEMES["2027-01-04"]).toBe("쓸모없지만 웃긴 작은 기능");
+    expect(ROUND_THEMES["2027-01-04"]?.label).toBe("쓸모없지만 웃긴 작은 기능");
     expect(roundTheme("2027-01-04")).toBe("쓸모없지만 웃긴 작은 기능");
+    expect(roundThemeNextNote("2027-01-04")).toBe(ROUND_1_THEME_NEXT_NOTE);
+    expect(ROUND_1_THEME_NEXT_NOTE).toBe("회차가 갈수록 더 큰 기능을 받아요. 2회차 주제는 1/9에 공개해요.");
     expect(roundTheme("2027-01-11")).toBeNull();
+    expect(roundThemeNextNote("2027-01-11")).toBeNull();
     expect(launchRoundNumber("2027-01-04")).toBe(1);
     expect(launchRoundNumber("2027-01-11")).toBe(2);
   });

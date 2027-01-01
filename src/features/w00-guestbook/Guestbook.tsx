@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { GUESTBOOK_HINT } from "@shared/copy";
 import type { GuestbookEntry } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
@@ -89,7 +90,7 @@ export default function Guestbook() {
         </Button>
       </form>
       {siteKey ? <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p> : null}
-      {requireApproval ? <p className="note">지금은 확인 후 공개돼요.</p> : null}
+      <p className="note guestbook-hint">{requireApproval ? GUESTBOOK_HINT.on : GUESTBOOK_HINT.off}</p>
       {note ? <p className="note">{note}</p> : null}
       {error ? (
         <ErrorState
