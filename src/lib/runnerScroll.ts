@@ -77,10 +77,12 @@ export function clearRunnerScrollRequest(): void {
   pending = null;
 }
 
-/** Clear only when the pending request is unbound or bound to this location. */
+/**
+ * Clear only a request already bound to this location.
+ * Unbound requests must survive the outgoing Gallery cleanup so the destination can bind them.
+ */
 export function clearRunnerScrollRequestFor(locationKey: string): void {
-  if (!pending) return;
-  if (pending.locationKey === null || pending.locationKey === locationKey) {
+  if (pending?.locationKey === locationKey) {
     pending = null;
   }
 }

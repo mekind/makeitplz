@@ -4,6 +4,7 @@ import {
   bindPendingRunnerScroll,
   canDocumentFeatureLandingScroll,
   clearRunnerScrollRequest,
+  clearRunnerScrollRequestFor,
   consumeDocumentFeatureLandingScroll,
   hasPendingRunnerScroll,
   hasPendingRunnerScrollFor,
@@ -36,6 +37,22 @@ describe("runner scroll request", () => {
     clearRunnerScrollRequest();
     expect(hasPendingRunnerScroll()).toBe(false);
     expect(takePendingRunnerScroll("later")).toBe(false);
+  });
+
+  it("keeps an unbound guestbook request when a mounted gallery location changes", () => {
+    requestRunnerScroll();
+    // Previous Gallery effect cleanup must not drop the in-flight request.
+    clearRunnerScrollRequestFor("k-museum");
+    expect(hasPendingRunnerScroll()).toBe(true);
+    expect(
+      routeChangeScrollAction({
+        navigationType: "PUSH",
+        pathname: GUESTBOOK_PATH,
+        locationKey: "k-guestbook",
+      }),
+    ).toBe("guestbook-bind");
+    expect(hasPendingRunnerScrollFor("k-guestbook")).toBe(true);
+    expect(takePendingRunnerScroll("k-guestbook")).toBe(true);
   });
 
   it("ignores consumption when the bound location is no longer active", () => {
