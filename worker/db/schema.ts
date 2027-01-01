@@ -115,7 +115,7 @@ export const featureKv = sqliteTable(
   {
     featureId: text("feature_id").notNull(),
     key: text("key").notNull(),
-    valueJson: text("value_json").notNull(),
+    value: text("value").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.featureId, table.key] })],

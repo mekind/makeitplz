@@ -9,4 +9,6 @@ export interface MakeItPlzEnv {
   ADMIN_TOKEN?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
+  /** Round-4 LLM only. Inject via Cloudflare secrets — never ship in the client. */
+  LLM_API_KEY?: string;
 }

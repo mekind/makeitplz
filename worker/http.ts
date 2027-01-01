@@ -3,13 +3,17 @@ import type { MakeItPlzEnv } from "./env";
 
 export type AppEnv = {
   Bindings: MakeItPlzEnv;
+  Variables: {
+    featureSettingsCache?: Map<string, string | null>;
+    featureId?: string;
+  };
 };
 
 export type AppContext = Context<AppEnv>;
 
 export class HttpError extends Error {
   constructor(
-    readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500 | 503,
+    readonly status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 429 | 500 | 503,
     message: string,
     readonly code: string,
   ) {

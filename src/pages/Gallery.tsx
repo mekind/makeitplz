@@ -4,8 +4,9 @@ import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
 import { formatKst } from "@shared/week";
 import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
-import { featureById, features, type FeatureModule } from "@/features/registry";
+import { featureById, featuresNotOff, type FeatureModule } from "@/features/registry";
 import { OperatorBadge } from "@/components/OperatorBadge";
+import { api } from "@/lib/api";
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
@@ -27,11 +28,28 @@ export function Gallery() {
   const { featureId } = useParams();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>("all");
-  const selected = featureById(featureId) ?? (featureId ? undefined : features.find((feature) => filter === "all" || feature.category === filter));
+  const [offIds, setOffIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    void api<{ off: string[] }>("/api/f/status")
+      .then((data) => setOffIds(Array.isArray(data.off) ? data.off : []))
+      .catch(() => setOffIds([]));
+  }, []);
+
+  const activeFeatures = useMemo(() => featuresNotOff(offIds), [offIds]);
+  const selected =
+    (featureById(featureId) && !offIds.includes(featureId ?? "") ? featureById(featureId) : undefined) ??
+    (featureId ? undefined : activeFeatures.find((feature) => filter === "all" || feature.category === filter));
   const visible = useMemo(
-    () => features.filter((feature) => filter === "all" || feature.category === filter),
-    [filter],
+    () => activeFeatures.filter((feature) => filter === "all" || feature.category === filter),
+    [activeFeatures, filter],
   );
+
+  useEffect(() => {
+    if (featureId && offIds.includes(featureId)) {
+      navigate("/gallery", { replace: true });
+    }
+  }, [featureId, offIds, navigate]);
 
   useEffect(() => {
     if (!featureId || window.innerWidth >= 960) return;
