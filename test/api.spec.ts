@@ -39,6 +39,7 @@ beforeEach(async () => {
   sqlite.exec(readFileSync("migrations/0002_indexes.sql", "utf8"));
   sqlite.exec(readFileSync("migrations/0003_moderation_guestbook.sql", "utf8"));
   sqlite.exec(readFileSync("migrations/0005_vote_integrity.sql", "utf8"));
+  sqlite.exec(readFileSync("migrations/0006_owner_token_pick_reason.sql", "utf8"));
   sqlite.exec(`INSERT INTO settings ("key", value) VALUES
     ('writes_frozen', '0'),
     ('require_approval', '0'),
@@ -598,7 +599,7 @@ describe("proposals, votes, moderation, guestbook", () => {
         detail: "",
         proposerName: "가",
         status: "voting",
-        voteCount: 3,
+        voteCount: 5,
         carryCount: 0,
         reportCount: 0,
         createdAt: "2027-01-18T02:00:00.000Z",
@@ -817,11 +818,12 @@ describe("selectRolloverDecision", () => {
     if (decision.kind === "winner") expect(decision.winner.id).toBe("a");
   });
 
-  it("picks a unique top vote-getter", async () => {
-    const { selectRolloverDecision } = await import("../worker/services");
+  it("picks a clear top when the gap to 2nd exceeds CLOSE_MARGIN", async () => {
+    const { CLOSE_MARGIN, selectRolloverDecision } = await import("../worker/services");
+    expect(CLOSE_MARGIN).toBe(2);
     const decision = selectRolloverDecision([
       { id: "a", status: "voting", voteCount: 5, createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
-      { id: "b", status: "voting", voteCount: 3, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+      { id: "b", status: "voting", voteCount: 2, createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
     ]);
     expect(decision.kind).toBe("winner");
     if (decision.kind === "winner") expect(decision.winner.id).toBe("a");
@@ -839,6 +841,42 @@ describe("selectRolloverDecision", () => {
       expect(decision.topVotes).toBe(4);
       expect(decision.tied.map((row) => row.id).sort()).toEqual(["a", "b"]);
     }
+  });
+
+  it("treats 1st/2nd gaps of 0, 1, and 2 as operator picks, and 3 as a clear win", async () => {
+    const { selectRolloverDecision } = await import("../worker/services");
+    const base = (votes: [number, number, number?]) =>
+      selectRolloverDecision(
+        [
+          { id: "a", status: "voting", voteCount: votes[0], createdAt: "2026-01-01T00:00:00.000Z", carryCount: 0 },
+          { id: "b", status: "voting", voteCount: votes[1], createdAt: "2026-01-01T01:00:00.000Z", carryCount: 0 },
+          votes[2] === undefined
+            ? null
+            : { id: "c", status: "voting", voteCount: votes[2], createdAt: "2026-01-01T02:00:00.000Z", carryCount: 0 },
+        ].filter(Boolean) as {
+          id: string;
+          status: string;
+          voteCount: number;
+          createdAt: string;
+          carryCount: number;
+        }[],
+      );
+
+    const diff0 = base([5, 5]);
+    expect(diff0.kind).toBe("tie");
+    if (diff0.kind === "tie") expect(diff0.tied.map((row) => row.id).sort()).toEqual(["a", "b"]);
+
+    const diff1 = base([5, 4]);
+    expect(diff1.kind).toBe("tie");
+    if (diff1.kind === "tie") expect(diff1.tied.map((row) => row.id).sort()).toEqual(["a", "b"]);
+
+    const diff2 = base([5, 3, 3]);
+    expect(diff2.kind).toBe("tie");
+    if (diff2.kind === "tie") expect(diff2.tied.map((row) => row.id).sort()).toEqual(["a", "b", "c"]);
+
+    const diff3 = base([5, 2]);
+    expect(diff3.kind).toBe("winner");
+    if (diff3.kind === "winner") expect(diff3.winner.id).toBe("a");
   });
 });
 
@@ -876,17 +914,28 @@ describe("admin rollover ties", () => {
     expect(tie?.topVotes).toBe(6);
     expect(tie?.candidates.map((item) => item.id).sort()).toEqual(["tie-a", "tie-b"]);
 
-    const rejected = await call("/api/admin/proposals/tie-c/winner", { method: "POST", body: "{}" });
+    const rejected = await call("/api/admin/proposals/tie-c/winner", {
+      method: "POST",
+      body: JSON.stringify({ pickReason: "차점은 제외" }),
+    });
     expect(rejected.status).toBe(409);
     expect(rejected.json?.code).toBe("tie_only");
+
+    const missingReason = await call("/api/admin/proposals/tie-b/winner", { method: "POST", body: "{}" });
+    expect(missingReason.status).toBe(400);
+    expect(missingReason.json?.code).toBe("reason_required");
 
     const secondRollover = await call("/api/admin/rollover", { method: "POST", body: "{}" });
     expect(secondRollover.status).toBe(200);
     expect((await db.select().from(weeks).where(eq(weeks.id, "2027-01-18")))[0]?.carryProcessed).toBe(0);
 
-    const resolved = await call("/api/admin/proposals/tie-b/winner", { method: "POST", body: "{}" });
+    const resolved = await call("/api/admin/proposals/tie-b/winner", {
+      method: "POST",
+      body: JSON.stringify({ pickReason: "완성도가 더 높아요" }),
+    });
     expect(resolved.status).toBe(200);
     expect(resolved.json?.proposal.status).toBe("winner");
+    expect((await db.select().from(proposals).where(eq(proposals.id, "tie-b")))[0]?.pickReason).toBe("완성도가 더 높아요");
     const weekDone = await db.select().from(weeks).where(eq(weeks.id, "2027-01-18"));
     expect(weekDone[0]?.carryProcessed).toBe(1);
     expect(weekDone[0]?.finalized).toBe(1);
@@ -946,7 +995,10 @@ describe("admin rollover ties", () => {
       expect((await db.select().from(proposals).where(eq(proposals.weekId, "2027-01-11"))).length).toBe(0);
     }
 
-    const picked = await call("/api/admin/proposals/load-tie-a/winner", { method: "POST", body: "{}" });
+    const picked = await call("/api/admin/proposals/load-tie-a/winner", {
+      method: "POST",
+      body: JSON.stringify({ pickReason: "로드 테스트 선정" }),
+    });
     expect(picked.status).toBe(200);
     expect((await db.select().from(weeks).where(eq(weeks.id, "2027-01-04")))[0]?.carryProcessed).toBe(1);
     expect((await db.select().from(proposals).where(eq(proposals.id, "load-tie-a")))[0]?.status).toBe("winner");
@@ -1068,7 +1120,7 @@ describe("operator carry badge lineage", () => {
 
     const firstCarry = carried[0]!;
     const secondCarry = carried[1]!;
-    await db.update(proposals).set({ voteCount: 7 }).where(eq(proposals.id, firstCarry.id));
+    await db.update(proposals).set({ voteCount: 6 }).where(eq(proposals.id, firstCarry.id));
     await db.update(proposals).set({ voteCount: 2 }).where(eq(proposals.id, secondCarry.id));
     await db.insert(proposals).values({
       id: "other-visitor",
@@ -1078,7 +1130,7 @@ describe("operator carry badge lineage", () => {
       detail: "",
       proposerName: "누군가",
       status: "voting",
-      voteCount: 9,
+      voteCount: 10,
       carryCount: 0,
       reportCount: 0,
       createdAt: "2027-01-11T04:00:00.000Z",
@@ -1287,6 +1339,7 @@ describe("admin rollover after week0 seed", () => {
     sqlite.exec(readFileSync("migrations/0001_init.sql", "utf8"));
     sqlite.exec(readFileSync("migrations/0002_indexes.sql", "utf8"));
     sqlite.exec(readFileSync("migrations/0005_vote_integrity.sql", "utf8"));
+    sqlite.exec(readFileSync("migrations/0006_owner_token_pick_reason.sql", "utf8"));
     sqlite.exec(readFileSync("seed/week0.sql", "utf8"));
     return {
       sqlite,
@@ -1763,7 +1816,7 @@ describe("thursday ship cycle, overlap, and fallback", () => {
         detail: "",
         proposerName: "가",
         status: "voting",
-        voteCount: 4,
+        voteCount: 5,
         carryCount: 0,
         reportCount: 0,
         createdAt: "2027-01-04T01:00:00.000Z",
@@ -2245,6 +2298,112 @@ describe("vote integrity and approval hardening", () => {
     const pendingReport = await call(`/api/proposals/${id}/report`, { method: "POST", body: "{}" }, {});
     expect(pendingReport.status).toBe(404);
     expect(pendingReport.json).toEqual(missingReport.json);
+  });
+
+  it("exposes requireApproval on the public home API in both modes", async () => {
+    const off = await call("/api/home");
+    expect(off.status).toBe(200);
+    expect(off.json?.settings.requireApproval).toBe(false);
+
+    await call("/api/admin/settings", { method: "POST", body: JSON.stringify({ requireApproval: true }) });
+    const on = await call("/api/home");
+    expect(on.status).toBe(200);
+    expect(on.json?.settings.requireApproval).toBe(true);
+  });
+
+  it("returns an owner token and serves owner-only mine view with 404 parity", async () => {
+    await call("/api/admin/settings", { method: "POST", body: JSON.stringify({ requireApproval: true }) });
+    const created = await call("/api/proposals", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.91" },
+      body: JSON.stringify({ title: "내 제안 확인 후보" }),
+    });
+    expect(created.status).toBe(201);
+    expect(created.json?.pending).toBe(true);
+    const id = created.json?.proposal.id as string;
+    const ownerToken = created.json?.ownerToken as string;
+    expect(typeof ownerToken).toBe("string");
+    expect(ownerToken.length).toBeGreaterThan(20);
+    const row = (await getDb(env.DB).select().from(proposals).where(eq(proposals.id, id)))[0];
+    expect(row?.ownerTokenHash).toBeTruthy();
+    expect(row?.ownerTokenHash).not.toBe(ownerToken);
+
+    const mine = await call(`/api/proposals/${id}/mine`, {
+      headers: { "X-Proposal-Owner-Token": ownerToken },
+    });
+    expect(mine.status).toBe(200);
+    expect(mine.json?.proposal).toEqual({ id, title: "내 제안 확인 후보", status: "pending" });
+
+    const missing = await call("/api/proposals/no-such-owner/mine", {
+      headers: { "X-Proposal-Owner-Token": ownerToken },
+    });
+    const wrong = await call(`/api/proposals/${id}/mine`, {
+      headers: { "X-Proposal-Owner-Token": "wrong-token" },
+    });
+    const bare = await call(`/api/proposals/${id}/mine`);
+    expect(missing.status).toBe(404);
+    expect(wrong.status).toBe(404);
+    expect(bare.status).toBe(404);
+    expect(wrong.json).toEqual(missing.json);
+    expect(bare.json).toEqual(missing.json);
+  });
+
+  it("lists close-margin weeks in the operator tie queue and requires a public reason", async () => {
+    const db = getDb(env.DB);
+    await db.insert(weeks).values({
+      id: "2027-01-25",
+      label: "1/23–1/29",
+      startsAt: "2027-01-23T15:00:00.000Z",
+      voteDeadlineAt: "2027-01-29T14:59:59.000Z",
+      shipsAt: "2027-02-04T12:00:00.000Z",
+      carryProcessed: 0,
+      finalized: 0,
+    });
+    await db.insert(proposals).values([
+      {
+        id: "margin-a",
+        weekId: "2027-01-25",
+        title: "근접 A",
+        titleNorm: "근접 A",
+        detail: "",
+        proposerName: "가",
+        status: "voting",
+        voteCount: 5,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-25T01:00:00.000Z",
+      },
+      {
+        id: "margin-b",
+        weekId: "2027-01-25",
+        title: "근접 B",
+        titleNorm: "근접 B",
+        detail: "",
+        proposerName: "나",
+        status: "voting",
+        voteCount: 3,
+        carryCount: 0,
+        reportCount: 0,
+        createdAt: "2027-01-25T02:00:00.000Z",
+      },
+    ]);
+
+    const overview = await call("/api/admin/overview");
+    const pending = overview.json?.pendingTies as { weekId: string; candidates: { id: string }[] }[];
+    const tie = pending.find((item) => item.weekId === "2027-01-25");
+    expect(tie?.candidates.map((item) => item.id).sort()).toEqual(["margin-a", "margin-b"]);
+
+    const denied = await call("/api/admin/proposals/margin-a/winner", { method: "POST", body: "{}" });
+    expect(denied.status).toBe(400);
+    expect(denied.json?.code).toBe("reason_required");
+
+    const picked = await call("/api/admin/proposals/margin-a/winner", {
+      method: "POST",
+      body: JSON.stringify({ pickReason: "주제가 더 맞아요" }),
+    });
+    expect(picked.status).toBe(200);
+    expect((await db.select().from(proposals).where(eq(proposals.id, "margin-a")))[0]?.pickReason).toBe("주제가 더 맞아요");
+    expect((await db.select().from(weeks).where(eq(weeks.id, "2027-01-25")))[0]?.carryProcessed).toBe(1);
   });
 
   it("sets Cache-Control no-store on admin API responses", async () => {

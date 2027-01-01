@@ -59,6 +59,7 @@ export function Admin() {
   const [target, setTarget] = useState<string | null>(null);
   const [token, setToken] = useState("");
   const [featureIds, setFeatureIds] = useState<Record<string, string>>({});
+  const [tieReasons, setTieReasons] = useState<Record<string, string>>({});
 
   /**
    * 개요만 불러옵니다. 시드·이월은 서버가 사전 런칭 주를 건너뛰며,
@@ -182,21 +183,32 @@ export function Admin() {
         <section className="stack tie-queue" aria-label="동점 대기">
           <h2>동점 대기</h2>
           <p className="admin-banner tie-banner">
-            투표 마감 후 최다 득표가 동점이에요. 아래 후보 중 하나만 고르면 그 회차가 확정되고 차순위가 이월됩니다.
+            투표 마감 후 1·2등 표 차이가 2표 이내예요. 후보를 고르고 공개 이유를 적으면 그 회차가 확정되고 차순위가 이월됩니다.
           </p>
           {(data.pendingTies ?? []).map((tie) => (
             <article key={tie.weekId} className="tie-week">
               <div className="proposal-top">
                 <h3>{tie.weekLabel}</h3>
-                <span className="badge voting mono">{tie.topVotes}표 동점 · {tie.candidates.length}명</span>
+                <span className="badge voting mono">{tie.topVotes}표 근접 · {tie.candidates.length}명</span>
               </div>
+              <label className="tie-reason-field">
+                <span>공개 선정 이유 (필수)</span>
+                <input
+                  value={tieReasons[tie.weekId] ?? ""}
+                  onChange={(event) =>
+                    setTieReasons((current) => ({ ...current, [tie.weekId]: event.target.value }))
+                  }
+                  maxLength={80}
+                  placeholder="왜 이 후보를 골랐는지 짧게"
+                />
+              </label>
               <div className="stack">
                 {tie.candidates.map((proposal) => (
                   <article key={proposal.id} className="proposal admin-card">
                     <div className="proposal-main">
                       <div className="proposal-top">
                         <h3>{proposal.title}</h3>
-                        <span className="badge voting">동점 후보</span>
+                        <span className="badge voting">근접 후보</span>
                       </div>
                       <p className="meta">
                         @{proposal.proposerName} · <span className="mono">{proposal.voteCount}</span>표
@@ -206,7 +218,11 @@ export function Admin() {
                         <button
                           type="button"
                           className="btn btn-primary"
-                          onClick={() => void run(`/api/admin/proposals/${proposal.id}/winner`)}
+                          onClick={() =>
+                            void run(`/api/admin/proposals/${proposal.id}/winner`, {
+                              pickReason: (tieReasons[tie.weekId] ?? "").trim(),
+                            })
+                          }
                         >
                           이 후보로 1등 확정
                         </button>

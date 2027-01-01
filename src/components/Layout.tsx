@@ -7,6 +7,7 @@ import { useLab } from "@/lib/lab";
 import { LabSwitch } from "./LabSwitch";
 import { Logo } from "./Logo";
 import { PixelPet } from "./PixelPet";
+import { ResultsXNote } from "./ResultsXNote";
 import { Sparkles } from "./Sparkles";
 
 const TITLES: Record<string, string> = {
@@ -106,6 +107,7 @@ export function Layout() {
             </a>
             로 남겨 주세요.
           </p>
+          <ResultsXNote className="footer-results-x" />
           <p className="footer-source">
             <a href={repo} rel="noreferrer">
               GitHub에서 코드 보기

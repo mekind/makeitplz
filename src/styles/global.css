@@ -156,14 +156,20 @@ svg { display: block; }
   min-height: var(--mip-touch);
   min-width: var(--mip-touch);
 }
-.footer-privacy, .footer-source {
+.footer-privacy, .footer-source, .footer-results-x {
   max-width: 42rem;
   margin-top: 8px;
   font-size: 0.88rem;
   line-height: 1.45;
   color: var(--mip-muted);
 }
-.footer-source a { font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.footer-source a,
+.footer-results-x a,
+.build-card-results-x a { font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.footer-results-x,
+.build-card-results-x {
+  margin: 0;
+}
 .source-pill {
   display: inline-flex;
   align-items: center;
@@ -195,6 +201,21 @@ svg { display: block; }
   font-size: var(--mip-text-sm);
   color: var(--mip-ink-2);
   font-weight: 600;
+}
+.round-theme {
+  margin: 6px 0 0;
+  color: var(--mip-ink-2);
+  font-size: var(--mip-text-sm);
+  font-weight: 700;
+}
+.all-zero-banner {
+  margin: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--mip-line);
+  color: var(--mip-ink);
+  font-size: var(--mip-text-sm);
+  font-weight: 700;
+  background: var(--mip-surface-muted);
 }
 .status-live {
   display: inline-flex;
@@ -490,11 +511,35 @@ svg { display: block; }
   font-weight: 800;
   text-decoration: none;
 }
-.build-card-reason {
+.build-card-reason,
+.build-card-pick-reason {
   margin: 0;
   color: var(--mip-muted);
   font-size: var(--mip-text-sm);
   line-height: 1.4;
+}
+.build-card-results-x {
+  margin-top: 4px;
+  font-size: var(--mip-text-sm);
+  color: var(--mip-muted);
+}
+.tie-reason-field {
+  display: grid;
+  gap: 6px;
+  font-size: var(--mip-text-sm);
+  font-weight: 700;
+}
+.tie-reason-field input {
+  min-height: var(--mip-touch);
+  border: 1px solid var(--mip-line);
+  border-radius: var(--mip-radius-control);
+  padding: 8px 12px;
+  font: inherit;
+  font-weight: 500;
+}
+.proposal-mine h1 {
+  margin: 8px 0;
+  font-size: clamp(1.4rem, 3vw, 1.85rem);
 }
 .admin-builds .admin-actions { flex-wrap: wrap; }
 .plaza-notices { display: grid; gap: 8px; }

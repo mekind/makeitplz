@@ -52,3 +52,21 @@ export function leadingVoteIds(voting: ProposalView[]): Set<string> {
   const top = Math.max(...open.map((item) => item.voteCount));
   return new Set(open.filter((item) => item.voteCount === top).map((item) => item.id));
 }
+
+/** True when the round has candidates and every candidate still has 0 votes. */
+export function isAllZeroRound(candidates: ProposalView[]): boolean {
+  return candidates.length > 0 && candidates.every((item) => item.voteCount === 0);
+}
+
+/**
+ * When the round is all-zero, unfold "더 보기" seeds into the primary list
+ * so visitors see every candidate without collapsing.
+ */
+export function plazaBoardLists(
+  primary: ProposalView[],
+  moreSeeds: ProposalView[],
+  allZero: boolean,
+): { boardPrimary: ProposalView[]; boardMoreSeeds: ProposalView[] } {
+  if (!allZero) return { boardPrimary: primary, boardMoreSeeds: moreSeeds };
+  return { boardPrimary: [...primary, ...moreSeeds], boardMoreSeeds: [] };
+}

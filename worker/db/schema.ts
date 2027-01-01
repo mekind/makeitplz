@@ -33,6 +33,10 @@ export const proposals = sqliteTable(
     shippedAt: text("shipped_at"),
     /** Set when publicly listed without pending review, or when an admin approves. */
     approvedAt: text("approved_at"),
+    /** SHA-256 hex of owner token for pending self-view. Never returned publicly. */
+    ownerTokenHash: text("owner_token_hash"),
+    /** Public reason when an operator resolves a close/tie pick. */
+    pickReason: text("pick_reason"),
   },
   (table) => [
     index("idx_proposals_week_status_votes").on(table.weekId, table.status, table.voteCount),

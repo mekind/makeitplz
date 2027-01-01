@@ -348,6 +348,18 @@ export function trialShipIso(round: number): string {
   return weekTimesFromMondayId(formatId(monday)).shipsAt;
 }
 
+/** 1-based launch round number from a Monday week id. Non-launch ids → null. */
+export function launchRoundNumber(weekId: string): number | null {
+  if (!isLaunchWeekId(weekId)) return null;
+  const first = parseMondayId(SCHEDULE.launchDate);
+  const monday = parseMondayId(weekId);
+  const days =
+    (Date.UTC(monday.year, monday.month - 1, monday.day) - Date.UTC(first.year, first.month - 1, first.day)) /
+    86_400_000;
+  if (!Number.isInteger(days) || days < 0 || days % 7 !== 0) return null;
+  return days / 7 + 1;
+}
+
 /** Hall display: voting window for launch rounds, or "M월 D일 주" for pre-launch labels. */
 export function formatWeekLabelKo(labelOrIso: string | null | undefined): string {
   if (!labelOrIso) return "";

@@ -7,6 +7,7 @@ import { Gallery } from "@/pages/Gallery";
 import { Hall } from "@/pages/Hall";
 import { NotFound } from "@/pages/NotFound";
 import { Plaza } from "@/pages/Plaza";
+import { ProposalMine } from "@/pages/ProposalMine";
 
 export function App() {
   return (
@@ -21,6 +22,7 @@ export function App() {
               <Route path="gallery/:featureId" element={<Gallery />} />
               <Route path="hall" element={<Hall />} />
               <Route path="admin" element={<Admin />} />
+              <Route path="p/:id" element={<ProposalMine />} />
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>

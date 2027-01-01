@@ -22,8 +22,10 @@ import {
   markImpossible,
   markShipped,
   markWinner,
+  OWNER_TOKEN_HEADER,
   prepareDb,
   proposalRateRules,
+  readOwnedProposal,
   rejectGuestbook,
   rejectProposal,
   reportProposal,
@@ -193,6 +195,12 @@ app.post("/api/proposals", async (c) => {
   return c.json(created, 201);
 });
 
+/** Owner self-view. Valid token required; otherwise identical 404 to a missing id. */
+app.get("/api/proposals/:id/mine", async (c) => {
+  const token = c.req.header(OWNER_TOKEN_HEADER) ?? c.req.header("X-Proposal-Owner-Token") ?? null;
+  return c.json({ proposal: await readOwnedProposal(c.env, c.req.param("id"), token) });
+});
+
 app.post("/api/proposals/:id/vote", async (c) => {
   const body = await readJson(c);
   await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
@@ -258,7 +266,9 @@ app.post("/api/admin/proposals/:id/impossible", async (c) => {
 });
 
 app.post("/api/admin/proposals/:id/winner", async (c) => {
-  return c.json({ proposal: await markWinner(c.env, c.req.param("id")) });
+  const body = await readJson(c);
+  const pickReason = typeof body.pickReason === "string" ? body.pickReason : typeof body.reason === "string" ? body.reason : null;
+  return c.json({ proposal: await markWinner(c.env, c.req.param("id"), { pickReason }) });
 });
 
 app.post("/api/admin/proposals/:id/ship", async (c) => {
