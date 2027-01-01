@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
 import { formatKst } from "@shared/week";
@@ -10,8 +10,12 @@ import { api } from "@/lib/api";
 import { parseFeatureStatus } from "@/lib/featureStatus";
 import {
   RUNNER_SCROLL_EVENT,
-  clearRunnerScrollRequest,
-  hasPendingRunnerScroll,
+  bindPendingRunnerScroll,
+  canDocumentFeatureLandingScroll,
+  clearRunnerScrollRequestFor,
+  consumeDocumentFeatureLandingScroll,
+  hasPendingRunnerScrollFor,
+  peekUnboundRunnerScroll,
   takePendingRunnerScroll,
 } from "@/lib/runnerScroll";
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
@@ -33,6 +37,7 @@ function weekMeta(week: number, category: FeatureModule["category"]): string {
 
 export function Gallery() {
   const { featureId } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>("all");
   const [offIds, setOffIds] = useState<string[]>([]);
@@ -75,37 +80,45 @@ export function Gallery() {
   }, [featureId, offIds, navigate, statusReady]);
 
   const [runnerScrollTick, setRunnerScrollTick] = useState(0);
-  const landedWithFeature = useRef(Boolean(featureId));
   const didLandingScroll = useRef(false);
+  const mountedWithFeature = useRef(Boolean(featureId));
 
   useEffect(() => {
     const bump = () => setRunnerScrollTick((tick) => tick + 1);
     window.addEventListener(RUNNER_SCROLL_EVENT, bump);
-    // Pick up a footer click that fired before this page mounted.
-    if (hasPendingRunnerScroll()) bump();
+    // Bind before Layout's effect when child effects run first.
+    bindPendingRunnerScroll(location.pathname, location.key);
+    if (hasPendingRunnerScrollFor(location.key) || peekUnboundRunnerScroll()) bump();
     return () => {
       window.removeEventListener(RUNNER_SCROLL_EVENT, bump);
-      clearRunnerScrollRequest();
+      clearRunnerScrollRequestFor(location.key);
     };
-  }, []);
+  }, [location.key, location.pathname]);
 
   useEffect(() => {
     if (statusState === "loading") return;
-    const fromFooter = hasPendingRunnerScroll();
-    const firstLanding = landedWithFeature.current && !didLandingScroll.current;
-    // Only scroll for an explicit guestbook-link request or the first deep-link landing.
-    // Filter / in-museum feature changes must not pull the viewport back to #runner.
-    if (!fromFooter && !firstLanding) return;
+    bindPendingRunnerScroll(location.pathname, location.key);
+    const fromFooter = hasPendingRunnerScrollFor(location.key);
+    const firstLoad =
+      mountedWithFeature.current &&
+      !didLandingScroll.current &&
+      canDocumentFeatureLandingScroll(true);
+    // Only a bound guestbook-link request or a true document deep-link load.
+    // Arriving via top-nav /gallery must never auto-scroll to #runner.
+    if (!fromFooter && !firstLoad) return;
     // Include ~900px widths where the guestbook form can sit below the fold
     // after an SPA navigation that keeps the previous scroll position.
     // Wait until status settles so the feature list has laid out above #runner.
     if (!fromFooter && window.innerWidth >= 1280) {
       didLandingScroll.current = true;
+      consumeDocumentFeatureLandingScroll();
       return;
     }
+    const locationKey = location.key;
     const frame = window.requestAnimationFrame(() => {
-      takePendingRunnerScroll();
+      if (fromFooter && !takePendingRunnerScroll(locationKey)) return;
       didLandingScroll.current = true;
+      if (firstLoad) consumeDocumentFeatureLandingScroll();
       const runner = document.getElementById("runner");
       if (!runner) return;
       const header = document.querySelector(".site-header");
@@ -114,7 +127,7 @@ export function Gallery() {
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [statusState, runnerScrollTick]);
+  }, [statusState, runnerScrollTick, location.key]);
 
   return (
     <div className="stack">

@@ -7,17 +7,26 @@ const layout = readFileSync("src/components/Layout.tsx", "utf8");
 describe("gallery runner scroll guards", () => {
   it("does not re-scroll when the visible card count changes", () => {
     expect(gallery).not.toMatch(/visible\.length/);
-    expect(gallery).toMatch(/firstLanding/);
     expect(gallery).toMatch(/fromFooter/);
+    expect(gallery).toMatch(/canDocumentFeatureLandingScroll/);
   });
 
-  it("clears pending scroll requests on gallery unmount and non-gallery routes", () => {
-    expect(gallery).toMatch(/clearRunnerScrollRequest\(\)/);
-    expect(layout).toMatch(/clearRunnerScrollRequest\(\)/);
-    expect(layout).toMatch(/!pathname\.startsWith\("\/gallery"\)/);
+  it("binds guestbook scroll to location.key and clears on interrupt", () => {
+    expect(gallery).toMatch(/hasPendingRunnerScrollFor\(location\.key\)/);
+    expect(gallery).toMatch(/takePendingRunnerScroll\(locationKey\)/);
+    expect(gallery).toMatch(/clearRunnerScrollRequestFor\(location\.key\)/);
+    expect(layout).toMatch(/routeChangeScrollAction/);
+    expect(layout).toMatch(/useNavigationType/);
+    expect(layout).toMatch(/action === "reset-top"/);
   });
 
   it("ignores modified guestbook footer clicks", () => {
     expect(layout).toMatch(/isModifiedNavigationClick\(event\)/);
+  });
+
+  it("does not treat in-app /gallery arrivals as document landings", () => {
+    expect(gallery).not.toMatch(/landedWithFeature/);
+    expect(gallery).toMatch(/mountedWithFeature/);
+    expect(gallery).toMatch(/Arriving via top-nav/);
   });
 });

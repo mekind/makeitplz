@@ -1,11 +1,11 @@
 import { useEffect } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigationType } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
 import {
-  clearRunnerScrollRequest,
   isModifiedNavigationClick,
   requestRunnerScroll,
+  routeChangeScrollAction,
 } from "@/lib/runnerScroll";
 import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
@@ -23,9 +23,11 @@ const TITLES: Record<string, string> = {
 };
 
 export function Layout() {
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const navigationType = useNavigationType();
   const { safe } = useLab();
-  const section = TITLES[pathname] ?? (pathname.startsWith("/gallery") ? "박물관" : "MakeItPlz");
+  const section =
+    TITLES[location.pathname] ?? (location.pathname.startsWith("/gallery") ? "박물관" : "MakeItPlz");
   const repo = sourceUrl();
 
   useEffect(() => {
@@ -37,11 +39,15 @@ export function Layout() {
   }, []);
 
   useEffect(() => {
-    // Abandoned guestbook navigations must not leave a stale scroll request.
-    if (!pathname.startsWith("/gallery")) {
-      clearRunnerScrollRequest();
+    const action = routeChangeScrollAction({
+      navigationType,
+      pathname: location.pathname,
+      locationKey: location.key,
+    });
+    if (action === "reset-top") {
+      window.scrollTo({ top: 0, left: 0, behavior: "auto" });
     }
-  }, [pathname]);
+  }, [location.key, location.pathname, navigationType]);
 
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => {
@@ -96,7 +102,7 @@ export function Layout() {
             className="textish"
             onClick={() => {
               sessionStorage.removeItem("makeitplz.safe");
-              window.location.href = pathname;
+              window.location.href = location.pathname;
             }}
           >
             일반 모드
@@ -134,7 +140,6 @@ export function Layout() {
                   to={CONTACT.guestbook.href}
                   onClick={(event) => {
                     if (isModifiedNavigationClick(event)) return;
-                    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
                     requestRunnerScroll();
                   }}
                 >
