@@ -139,7 +139,7 @@ export const LAUNCH_CANDIDATES: SeedCandidate[] = [
   {
     id: "seed-candidate-lofi",
     title: "비 오는 날 Lo-fi 백색소음",
-    detail: "창가 비 소리로 일요일 전 집중.",
+    detail: "창가 비 소리로 조용히 집중.",
     proposerName: OPERATOR_LABEL,
     category: "theme",
     featured: false,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
-import { formatCloseClock, formatKstShort, formatShipClock } from "@shared/week";
+import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
@@ -142,22 +142,34 @@ export function Plaza() {
       setMobileFormOpen(false);
       if (created.pending) {
         setPendingShareNotice(true);
-      } else {
+        toast("접수했어요. 검토 후 광장에 공개돼요.");
+      } else if (created.proposal) {
         setPendingShareNotice(false);
-        const base = created.queued ? "다음 주 광장에 올려 둘게요." : "광장에 올라갔어요.";
-        if (created.proposal?.id) {
-          const url = `${window.location.origin}/p/${created.proposal.id}`;
-          try {
-            await navigator.clipboard.writeText(url);
-            toast(`${base} 공유 링크도 복사했어요.`);
-          } catch {
-            toast(base);
-          }
-        } else {
+        if (!created.queued) {
+          setHome((current) =>
+            current
+              ? {
+                  ...current,
+                  proposals: [created.proposal!, ...current.proposals.filter((item) => item.id !== created.proposal!.id)],
+                }
+              : current,
+          );
+        }
+        const base = created.queued ? "다음 회차 광장에 올려 둘게요." : "광장에 올라갔어요.";
+        const url = `${window.location.origin}/p/${created.proposal.id}`;
+        try {
+          await navigator.clipboard.writeText(url);
+          toast(`${base} 공유 링크도 복사했어요.`);
+        } catch {
           toast(base);
         }
+      } else {
+        setPendingShareNotice(false);
+        toast(created.queued ? "다음 회차 광장에 올려 둘게요." : "광장에 올라갔어요.");
       }
-      await load();
+      void load().catch(() => {
+        /* keep optimistic row if refetch fails */
+      });
     } catch (reason) {
       setFormError(explainApiError(reason, "올리지 못했어요."));
     } finally {
@@ -256,6 +268,7 @@ export function Plaza() {
   }
 
   const data = home;
+  const prelaunch = isPreLaunch();
   const votingOpen = active.filter((item) => item.status === "voting");
   const leaders = sort === "votes" ? leadingVoteIds(votingOpen) : new Set<string>();
   const leadTied = leaders.size > 1;
@@ -268,7 +281,7 @@ export function Plaza() {
         {data.settings.writesFrozen ? (
           <p className="note plaza-notice">지금은 제안과 투표를 잠시 멈춰 두었어요.</p>
         ) : null}
-        {!data.week.voteOpen && !data.settings.writesFrozen ? (
+        {!prelaunch && !data.week.voteOpen && !data.settings.writesFrozen ? (
           <p className="note plaza-notice">이번 회차 투표는 마감됐어요. 지금 남기면 다음 회차 광장에 올라가요.</p>
         ) : null}
       </>
@@ -335,14 +348,18 @@ export function Plaza() {
     </>
   );
 
-  const entryCopy = !home.week.voteOpen && !home.settings.writesFrozen
-    ? "투표는 마감됐어요. 남기면 다음 회차 광장에 올라가요."
-    : "이번 회차에 뭐가 있으면 좋겠어요?";
+  const entryCopy = prelaunch
+    ? "1회차 광장에 미리 남겨 둘 수 있어요."
+    : !home.week.voteOpen && !home.settings.writesFrozen
+      ? "투표는 마감됐어요. 남기면 다음 회차 광장에 올라가요."
+      : "이번 회차에 뭐가 있으면 좋겠어요?";
   const entryCta = home.settings.writesFrozen
     ? "안내 보기"
-    : !home.week.voteOpen
-      ? "다음 회차에 남기기"
-      : "제안하기";
+    : prelaunch
+      ? "1회차에 남기기"
+      : !home.week.voteOpen
+        ? "다음 회차에 남기기"
+        : "제안하기";
 
   return (
     <div className="plaza-layout">
@@ -355,7 +372,7 @@ export function Plaza() {
         <RulesBanner />
       </section>
 
-      {(home.settings.writesFrozen || (!home.week.voteOpen && !home.settings.writesFrozen)) && (
+      {(home.settings.writesFrozen || (!prelaunch && !home.week.voteOpen && !home.settings.writesFrozen)) && (
         <div className="plaza-notices plaza-notices-mobile" aria-live="polite">
           {freezeNotes()}
         </div>
@@ -379,7 +396,7 @@ export function Plaza() {
             </form>
           ) : (
             <button type="button" className="propose-entry" onClick={() => setMobileFormOpen(true)}>
-              {entryCopy}
+              <span className="propose-entry-label">{entryCopy}</span>
               <span className="cta">{entryCta}</span>
             </button>
           )}
@@ -504,7 +521,7 @@ export function Plaza() {
                 ? "한 줄이면 충분해요. 확인 후 광장에 공개돼요."
                 : "한 줄이면 충분해요. 로그인 없이 바로 올라가요."}
             </p>
-            {(home.settings.writesFrozen || (!home.week.voteOpen && !home.settings.writesFrozen)) && (
+            {(home.settings.writesFrozen || (!prelaunch && !home.week.voteOpen && !home.settings.writesFrozen)) && (
               <div className="plaza-notices" aria-live="polite">
                 {freezeNotes()}
               </div>
@@ -522,15 +539,15 @@ export function Plaza() {
               <span>제안·투표</span>
             </li>
             <li className={scheduleNow === "deadline" ? "is-now" : undefined}>
-              <b>금 {formatCloseClock()}</b>
+              <b>금 {formatCloseClock()} KST</b>
               <span>마감, 다음 회차 시작</span>
             </li>
             <li className={scheduleNow === "ship" ? "is-now" : undefined}>
-              <b>다음 주 목 {formatShipClock()}</b>
+              <b>다음 주 목 {formatShipClock()} KST</b>
               <span>배포 목표</span>
             </li>
             <li>
-              <b>그 주 금 {formatCloseClock()}</b>
+              <b>그 주 금 {formatCloseClock()} KST</b>
               <span>최종 기한</span>
             </li>
           </ol>

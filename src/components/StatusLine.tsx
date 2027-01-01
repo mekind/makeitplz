@@ -1,4 +1,4 @@
-import { calendarDDay, closeWeekdayKo, formatCloseClock } from "@shared/week";
+import { calendarDDay, closeWeekdayKo, formatCloseClock, isPreLaunch, preLaunchStatusText } from "@shared/week";
 import type { PlazaBuildPhase, WeekView } from "@shared/types";
 import { useEffect, useState } from "react";
 
@@ -27,6 +27,14 @@ export function StatusLine({ week, buildPhase }: { week: WeekView; buildPhase: P
     return () => window.clearInterval(id);
   }, []);
 
+  if (isPreLaunch(new Date(now))) {
+    return (
+      <div className="status-line" role="status">
+        <span>{preLaunchStatusText()}</span>
+      </div>
+    );
+  }
+
   const phase = phaseLabel(buildPhase);
   const voteDDay = Math.max(0, calendarDDay(week.voteDeadlineAt, new Date(now)));
 
@@ -38,7 +46,7 @@ export function StatusLine({ week, buildPhase }: { week: WeekView; buildPhase: P
       </span>
       {week.voteOpen ? (
         <span>
-          {closeWeekdayKo()}요일 {formatCloseClock()} 마감 <span className="status-dday">D-{voteDDay}</span>
+          {closeWeekdayKo()}요일 {formatCloseClock()} KST 마감 <span className="status-dday">D-{voteDDay}</span>
         </span>
       ) : (
         <span>다음 주 광장으로 넘어가기 전</span>

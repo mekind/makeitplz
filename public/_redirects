@@ -1,3 +1,2 @@
-# SPA 화면(/gallery, /hall, /admin)은 Pages가 루트 index.html 로 폴백합니다.
-# Functions 호출은 public/_routes.json 이 /api/* 와 /p/* 로만 제한합니다.
-# /* /index.html 200 은 Pages가 무한 루프로 판단해 버립니다.
+# SPA 화면 HTML은 functions/[[path]].ts 가 메타·404 상태와 함께 제공합니다.
+# API·공유 페이지는 /api/* · /p/* Functions 로 처리합니다.

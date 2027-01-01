@@ -20,6 +20,7 @@ beforeEach(async () => {
   sqlite.exec(readFileSync("migrations/0002_indexes.sql", "utf8"));
   sqlite.exec(readFileSync("migrations/0003_moderation_guestbook.sql", "utf8"));
   sqlite.exec(readFileSync("migrations/0004_referral_visits.sql", "utf8"));
+  sqlite.exec(readFileSync("migrations/0005_vote_integrity.sql", "utf8"));
   sqlite.exec(`INSERT INTO settings ("key", value) VALUES
     ('writes_frozen', '0'),
     ('require_approval', '0'),

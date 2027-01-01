@@ -31,6 +31,8 @@ export const proposals = sqliteTable(
     sourceProposalId: text("source_proposal_id"),
     createdAt: text("created_at").notNull(),
     shippedAt: text("shipped_at"),
+    /** Set when publicly listed without pending review, or when an admin approves. */
+    approvedAt: text("approved_at"),
   },
   (table) => [
     index("idx_proposals_week_status_votes").on(table.weekId, table.status, table.voteCount),
@@ -45,11 +47,14 @@ export const votes = sqliteTable(
     id: integer("id").primaryKey({ autoIncrement: true }),
     proposalId: text("proposal_id").notNull(),
     voterHash: text("voter_hash").notNull(),
+    /** Salted IP hash (same scheme as rate limits). Nullable for legacy rows. */
+    ipHash: text("ip_hash"),
     createdAt: text("created_at").notNull(),
   },
   (table) => [
     uniqueIndex("uniq_vote").on(table.proposalId, table.voterHash),
     index("idx_votes_voter_proposal").on(table.voterHash, table.proposalId),
+    index("idx_votes_proposal_ip").on(table.proposalId, table.ipHash),
   ],
 );
 

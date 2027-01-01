@@ -21,7 +21,8 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    sourcemap: true,
+    // Keep Worker upload_source_maps in wrangler.toml; do not publish frontend .map publicly.
+    sourcemap: false,
     emptyOutDir: true,
   },
 });

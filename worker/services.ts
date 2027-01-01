@@ -23,7 +23,9 @@ import {
   derivedVoteDeadlineAt,
   isBuildWeekId,
   isLaunchWeekId,
+  isPreLaunch,
   kstDayStartIso,
+  preLaunchVoteMessage,
   submissionWeek,
   weekFromMondayId,
   weekTimesFromMondayId,
@@ -41,6 +43,10 @@ type ProposalRow = typeof proposals.$inferSelect;
 const BLIND_AT = 4;
 const HOME_LIMIT = 50;
 const HALL_LIMIT = 100;
+/** Shared networks (NAT/office) may share an IP; soft cap per proposal. */
+export const VOTES_PER_IP_PER_PROPOSAL = 3;
+
+const NOT_FOUND_PROPOSAL = { status: 404 as const, message: "제안을 찾지 못했어요.", code: "not_found" };
 
 async function getSetting(db: AppDb, key: string): Promise<string | null> {
   const rows = await db.select().from(settings).where(eq(settings.key, key)).limit(1);
@@ -116,6 +122,7 @@ async function ensureWeek0(db: AppDb): Promise<void> {
           category: feature.category,
           featureId: feature.featureId,
           createdAt: feature.createdAt,
+          approvedAt: feature.createdAt,
           shippedAt: WEEK0.shipsAt,
         })
         .onConflictDoNothing(),
@@ -129,8 +136,9 @@ async function seedCandidates(db: AppDb, now: Date): Promise<void> {
   const base = Date.parse("2026-12-21T00:10:00.000Z");
   await db.batch([
     weekInsert(db, week, { carryProcessed: 0, finalized: 0 }),
-    ...LAUNCH_CANDIDATES.map((item, index) =>
-      db
+    ...LAUNCH_CANDIDATES.map((item, index) => {
+      const createdAt = new Date(base + index * 60_000).toISOString();
+      return db
         .insert(proposals)
         .values({
           id: item.id,
@@ -144,10 +152,11 @@ async function seedCandidates(db: AppDb, now: Date): Promise<void> {
           carryCount: 0,
           reportCount: 0,
           category: item.category,
-          createdAt: new Date(base + index * 60_000).toISOString(),
+          createdAt,
+          approvedAt: createdAt,
         })
-        .onConflictDoNothing(),
-    ),
+        .onConflictDoNothing();
+    }),
     db
       .insert(settings)
       .values({ key: "candidates_seeded", value: "1" })
@@ -231,6 +240,7 @@ async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<"d
         category: row.category,
         sourceProposalId: row.id,
         createdAt,
+        approvedAt: createdAt,
       })
       .onConflictDoNothing(),
   );
@@ -260,7 +270,7 @@ export async function listPendingTies(db: AppDb, now = new Date()) {
     candidates: ProposalAdmin[];
   }[] = [];
   for (const week of due) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(week.id)) continue;
+    if (!isLaunchWeekId(week.id)) continue;
     const deadline = derivedVoteDeadlineAt(week.id, week.voteDeadlineAt);
     if (!deadline || now.getTime() <= Date.parse(deadline)) continue;
     const rows = await db.select().from(proposals).where(eq(proposals.weekId, week.id));
@@ -280,7 +290,8 @@ export async function listPendingTies(db: AppDb, now = new Date()) {
 async function carryDueWeeks(db: AppDb, now: Date): Promise<void> {
   const due = await db.select().from(weeks).where(eq(weeks.carryProcessed, 0));
   for (const week of due) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(week.id)) continue;
+    // Match lazy rollover: never finalize/carry pre-launch holding weeks (e.g. 2026-12-28).
+    if (!isLaunchWeekId(week.id)) continue;
     const deadline = derivedVoteDeadlineAt(week.id, week.voteDeadlineAt);
     if (!deadline || now.getTime() <= Date.parse(deadline)) continue;
     await withStep(`carry_week:${week.id}`, () => carryWeek(db, week));
@@ -385,8 +396,15 @@ export async function resolveOperatorMade(db: AppDb, row: ProposalRow): Promise<
 async function mustProposal(db: AppDb, id: string): Promise<ProposalRow> {
   const rows = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
   const row = rows[0];
-  if (!row) throw new HttpError(404, "제안을 찾지 못했어요.", "not_found");
+  if (!row) throw new HttpError(NOT_FOUND_PROPOSAL.status, NOT_FOUND_PROPOSAL.message, NOT_FOUND_PROPOSAL.code);
   return row;
+}
+
+/** Public read/write: pending matches a missing id (same status/body). */
+function assertPublicProposal(row: ProposalRow): void {
+  if (row.status === "pending") {
+    throw new HttpError(NOT_FOUND_PROPOSAL.status, NOT_FOUND_PROPOSAL.message, NOT_FOUND_PROPOSAL.code);
+  }
 }
 
 async function audit(db: AppDb, action: string, targetId: string | null, detail: string): Promise<void> {
@@ -661,6 +679,7 @@ export async function createProposal(
   await ensureWeekRow(db, target);
   const status = prefs.requireApproval ? "pending" : "voting";
   const id = crypto.randomUUID();
+  const createdAt = now.toISOString();
   try {
     await db.insert(proposals).values({
       id,
@@ -673,7 +692,8 @@ export async function createProposal(
       voteCount: 0,
       carryCount: 0,
       reportCount: 0,
-      createdAt: now.toISOString(),
+      createdAt,
+      approvedAt: status === "voting" ? createdAt : null,
     });
   } catch (error) {
     if (isUniqueConflict(error)) throw new HttpError(409, "이번 주에 같은 제목이 이미 있어요.", "duplicate_title");
@@ -687,10 +707,20 @@ export async function createProposal(
   };
 }
 
-export async function toggleVote(env: MakeItPlzEnv, proposalId: string, voterHash: string, now = new Date()) {
+export async function toggleVote(
+  env: MakeItPlzEnv,
+  proposalId: string,
+  voterHash: string,
+  voterIpHash: string,
+  now = new Date(),
+) {
   const db = getDb(env.DB);
   await lazyRolloverQuietly(env, now);
   const proposal = await mustProposal(db, proposalId);
+  assertPublicProposal(proposal);
+  if (isPreLaunch(now) || !isLaunchWeekId(proposal.weekId)) {
+    throw new HttpError(409, preLaunchVoteMessage(), "prelaunch_vote");
+  }
   const week = currentWeek(now);
   if (proposal.weekId !== week.id) throw new HttpError(409, "이번 주 제안이 아니에요.", "wrong_week");
   if (!week.voteOpen) throw new HttpError(409, "이번 주 투표가 마감됐어요.", "vote_closed");
@@ -703,9 +733,16 @@ export async function toggleVote(env: MakeItPlzEnv, proposalId: string, voterHas
   if (existing[0]) {
     await db.delete(votes).where(and(eq(votes.proposalId, proposalId), eq(votes.voterHash, voterHash)));
   } else {
+    const fromIp = await db
+      .select({ n: count() })
+      .from(votes)
+      .where(and(eq(votes.proposalId, proposalId), eq(votes.ipHash, voterIpHash)));
+    if (Number(fromIp[0]?.n ?? 0) >= VOTES_PER_IP_PER_PROPOSAL) {
+      throw new HttpError(429, "이 제안에는 더 이상 표를 넣을 수 없어요.", "vote_ip_cap");
+    }
     await db
       .insert(votes)
-      .values({ proposalId, voterHash, createdAt: now.toISOString() })
+      .values({ proposalId, voterHash, ipHash: voterIpHash, createdAt: now.toISOString() })
       .onConflictDoNothing();
   }
   const counted = await db.select({ n: count() }).from(votes).where(eq(votes.proposalId, proposalId));
@@ -723,6 +760,7 @@ export async function reportProposal(
 ) {
   const db = getDb(env.DB);
   const proposal = await mustProposal(db, proposalId);
+  assertPublicProposal(proposal);
   if (proposal.status === "blinded") return { already: true, blinded: true, reportCount: proposal.reportCount };
   const existing = await db
     .select()
@@ -741,7 +779,8 @@ export async function reportProposal(
     .where(eq(reports.proposalId, proposalId));
   const reportCount = Number(counted[0]?.n ?? 0);
   const ipCount = Number(distinctIps[0]?.n ?? 0);
-  const blind = reportCount >= BLIND_AT && ipCount >= BLIND_AT && (proposal.status === "voting" || proposal.status === "pending");
+  // Auto-hide only applies to already-public voting rows; pending stays in the approval queue.
+  const blind = reportCount >= BLIND_AT && ipCount >= BLIND_AT && proposal.status === "voting";
   await db
     .update(proposals)
     .set({ reportCount, status: blind ? "blinded" : proposal.status })
@@ -932,7 +971,16 @@ export async function markShipped(env: MakeItPlzEnv, id: string, featureId: stri
 
 export async function restoreProposal(env: MakeItPlzEnv, id: string) {
   const db = getDb(env.DB);
-  await mustProposal(db, id);
+  const proposal = await mustProposal(db, id);
+  if (proposal.status === "pending") {
+    throw new HttpError(409, "승인 대기 제안은 승인으로만 공개할 수 있어요.", "restore_pending");
+  }
+  if (!proposal.approvedAt) {
+    throw new HttpError(409, "승인된 적 없는 제안은 투표 중으로 되돌릴 수 없어요.", "restore_unapproved");
+  }
+  if (proposal.status !== "blinded" && proposal.status !== "impossible") {
+    throw new HttpError(409, "가려지거나 구현 불가로 표시된 제안만 되돌릴 수 있어요.", "restore_status");
+  }
   await db
     .update(proposals)
     .set({ status: "voting", impossibleReason: null, impossibleComment: null, shippedAt: null })
@@ -997,6 +1045,7 @@ export async function approveProposal(env: MakeItPlzEnv, id: string, now = new D
         carryCount: 0,
         carryRank: null,
         sourceProposalId: null,
+        approvedAt: now.toISOString(),
       })
       .where(eq(proposals.id, id));
   } catch (error) {
