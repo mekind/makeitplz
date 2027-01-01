@@ -67,7 +67,9 @@ export function Gallery() {
   }, [featureId, offIds, navigate, statusReady]);
 
   useEffect(() => {
-    if (!featureId || window.innerWidth >= 960) return;
+    if (!featureId || window.innerWidth >= 1280) return;
+    // Include ~900px widths where the guestbook form can sit below the fold
+    // after an SPA navigation that keeps the previous scroll position.
     document.getElementById("runner")?.scrollIntoView({ block: "start" });
   }, [featureId]);
 

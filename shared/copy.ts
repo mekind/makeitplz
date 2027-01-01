@@ -28,11 +28,11 @@ export const CONTACT = {
     href: "/gallery/w00-guestbook",
   },
   xDm: {
-    label: "X DM @makeitplzsite",
+    label: "X @makeitplzsite",
     href: "https://x.com/makeitplzsite",
   },
   threadsDm: {
-    label: "Threads DM @makeitplzsite",
+    label: "Threads @makeitplzsite",
     href: "https://www.threads.net/@makeitplzsite",
   },
   /** 삭제·정정 요청용. 링크는 href와 동일합니다. */

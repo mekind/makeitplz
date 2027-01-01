@@ -5,8 +5,11 @@ import {
   FEATURE_KV_MAX_KEYS,
   FEATURE_KV_VALUE_MAX_BYTES,
   LLM_DAILY_CALL_CAP,
+  PIXEL_PET_FEATURE_ID,
   filterOffFeatures,
+  isGlobalPixelPetVisible,
 } from "../shared/featureKit";
+import { CONTACT } from "../shared/copy";
 import app from "../worker/app";
 import type { MakeItPlzEnv } from "../worker/env";
 import { assertLlmAllowed } from "../worker/features/llm";
@@ -261,6 +264,41 @@ describe("feature kit — client hide + LLM guard", () => {
     const catalog = [{ id: "w00-pomodoro" }, { id: "w00-pixel-pet" }, { id: "w00-guestbook" }];
     const visible = filterOffFeatures(catalog, ["w00-pixel-pet"]);
     expect(visible.map((item) => item.id)).toEqual(["w00-pomodoro", "w00-guestbook"]);
+  });
+
+  it("hides the global pixel pet when status is loading, failed, or off", () => {
+    expect(
+      isGlobalPixelPetVisible({ status: "loading", offIds: [], labOn: true, safe: false }),
+    ).toBe(false);
+    expect(
+      isGlobalPixelPetVisible({ status: "error", offIds: [], labOn: true, safe: false }),
+    ).toBe(false);
+    expect(
+      isGlobalPixelPetVisible({
+        status: "ok",
+        offIds: [PIXEL_PET_FEATURE_ID],
+        labOn: true,
+        safe: false,
+      }),
+    ).toBe(false);
+    expect(
+      isGlobalPixelPetVisible({ status: "ok", offIds: [], labOn: true, safe: false }),
+    ).toBe(true);
+    expect(
+      isGlobalPixelPetVisible({ status: "ok", offIds: [], labOn: false, safe: false }),
+    ).toBe(false);
+    expect(
+      isGlobalPixelPetVisible({ status: "ok", offIds: [], labOn: true, safe: true }),
+    ).toBe(false);
+  });
+
+  it("labels contact profile links without DM wording", () => {
+    expect(CONTACT.xDm.label).toBe("X @makeitplzsite");
+    expect(CONTACT.threadsDm.label).toBe("Threads @makeitplzsite");
+    expect(CONTACT.xDm.label).not.toMatch(/\bDM\b/);
+    expect(CONTACT.threadsDm.label).not.toMatch(/\bDM\b/);
+    expect(CONTACT.xDm.href).toBe("https://x.com/makeitplzsite");
+    expect(CONTACT.threadsDm.href).toBe("https://www.threads.net/@makeitplzsite");
   });
 
   it("blocks LLM calls when monthly budget is 0 (default)", async () => {

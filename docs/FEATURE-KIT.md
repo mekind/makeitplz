@@ -29,8 +29,9 @@
 
 - Cloudflare secrets로만 키 주입 (`LLM_API_KEY` 등). 레포·클라이언트에 키 금지.
 - 월 예산 설정(`llm_monthly_budget`)이 **0보다 클 때만** 호출 허용. 기본값 0 → 차단.
+- **현재 월 예산은 금액이 아니라 호출 횟수(CALLS)로 셉니다.** 기본값 0이라 LLM은 막혀 있고, 운영자가 금액 상한을 정하면 그때 돈(money) 기준으로 바꿀 예정입니다.
 - 일일 호출 상한은 **전역**(모든 기능·모든 행위자)과 행위자별 둘 다 적용.
-- 사용량은 D1 `llm_spend`(일·월 버킷)에 쌓고, 월 합계가 예산 이상이면 거절.
+- 사용량은 D1 `llm_spend`(일·월 버킷)의 `call_count`에 쌓고, 월 합계가 예산 이상이면 거절.
 - 글로벌 킬 스위치(`llm_off=1`).
 - `assertLlmAllowed()`가 위 조건을 검사합니다. `llm_spend` 테이블이 없으면 503.
 
@@ -38,7 +39,7 @@
 
 - 설정 키: `feature_off:<featureId>` = `1`이면 끔.
 - 서버: `/api/f/:feature/*` → **410**. 방명록은 `/api/guestbook*`도 같은 스위치(`w00-guestbook`)로 막습니다.
-- 클라이언트: `/api/f/status`가 오기 전·실패하면 박물관 기능을 숨깁니다(fail closed).
+- 클라이언트: `/api/f/status`가 오기 전·실패하면 박물관 기능을 숨깁니다(fail closed). 사이트 전역 픽셀 펫도 같은 목록·fail-closed를 따릅니다.
 - 관리: `/admin` 토글(확인 대화상자) → `POST /api/admin/features/:id`. `admin_audit`에 남깁니다.
 
 ## feature_kv
