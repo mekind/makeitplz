@@ -232,6 +232,13 @@ svg { display: block; }
 .plaza-layout {
   display: grid;
   gap: 16px;
+  /* Prevent min-content (vote chips / propose CTA) from widening the page. */
+  grid-template-columns: minmax(0, 1fr);
+}
+.plaza-hero,
+.plaza-side,
+.plaza-layout > * {
+  min-width: 0;
 }
 .plaza-hero { display: grid; gap: 12px; }
 .plaza-side { display: grid; gap: 16px; align-content: start; }
@@ -240,6 +247,9 @@ svg { display: block; }
   align-items: center;
   gap: 10px;
   width: calc(100% - 28px);
+  max-width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
   margin: 14px 14px 0;
   min-height: 52px;
   padding: 6px 6px 6px 14px;
@@ -252,6 +262,7 @@ svg { display: block; }
 }
 .propose-entry .cta {
   margin-left: auto;
+  flex: none;
   display: inline-flex;
   align-items: center;
   min-height: var(--mip-touch);
@@ -262,6 +273,12 @@ svg { display: block; }
   color: var(--mip-on-accent);
   font-weight: 700;
   font-size: var(--mip-text-md);
+  white-space: nowrap;
+}
+.propose-entry-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .footer-mark { margin-bottom: 8px; }

@@ -396,7 +396,7 @@ export function Plaza() {
             </form>
           ) : (
             <button type="button" className="propose-entry" onClick={() => setMobileFormOpen(true)}>
-              {entryCopy}
+              <span className="propose-entry-label">{entryCopy}</span>
               <span className="cta">{entryCta}</span>
             </button>
           )}
