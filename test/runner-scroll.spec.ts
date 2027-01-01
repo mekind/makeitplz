@@ -15,7 +15,10 @@ import {
   requestRunnerScroll,
   resetRunnerScrollForTests,
   restoreScrollWhenReady,
+  resumeScrollRecording,
   routeChangeScrollAction,
+  setActiveScrollKey,
+  shouldPauseRecordingOnPop,
   takePendingRunnerScroll,
   topLevelSection,
 } from "../src/lib/runnerScroll";
@@ -266,6 +269,33 @@ describe("browser Back scroll restore", () => {
     expect(scrolled).toEqual([600]);
     expect(queue.length).toBeGreaterThan(0);
     cancel();
+  });
+
+  it("keeps the saved offset when restore ends before the page is tall enough", () => {
+    rememberScrollPosition("k-plaza", 600);
+    setActiveScrollKey("k-plaza");
+    resumeScrollRecording({ preserveSaved: true });
+    expect(peekSavedScrollPosition("k-plaza")).toBe(600);
+  });
+
+  it("does not pause recording for a same-key hash popstate", () => {
+    setActiveScrollKey("default");
+    expect(shouldPauseRecordingOnPop("default")).toBe(false);
+    expect(shouldPauseRecordingOnPop("k-next")).toBe(true);
+  });
+
+  it("preserves scroll on a same-path hash change", () => {
+    expect(
+      routeChangeScrollAction({
+        navigationType: "PUSH",
+        pathname: "/gallery",
+        locationKey: "k-hash",
+        previousPathname: "/gallery",
+        previousLocationKey: "k-gallery",
+        hash: "#main",
+        previousHash: "",
+      }),
+    ).toEqual({ type: "preserve" });
   });
 
   it("restores Back and Forward from continuously saved location keys", () => {

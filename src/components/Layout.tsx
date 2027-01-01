@@ -3,8 +3,10 @@ import { Link, NavLink, Outlet, useLocation, useNavigationType } from "react-rou
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
 import {
+  hasClientNavigationStarted,
   installScrollRecorder,
   isModifiedNavigationClick,
+  markClientNavigation,
   pauseScrollRecording,
   requestRunnerScroll,
   restoreScrollWhenReady,
@@ -30,7 +32,7 @@ const TITLES: Record<string, string> = {
 export function Layout() {
   const location = useLocation();
   const navigationType = useNavigationType();
-  const previousLocation = useRef<{ key: string; pathname: string } | null>(null);
+  const previousLocation = useRef<{ key: string; pathname: string; hash: string } | null>(null);
   const { safe } = useLab();
   const section =
     TITLES[location.pathname] ?? (location.pathname.startsWith("/gallery") ? "박물관" : "MakeItPlz");
@@ -46,12 +48,9 @@ export function Layout() {
 
   useEffect(() => installScrollRecorder(), []);
 
-  const scrollBootstrapped = useRef(false);
-
   useLayoutEffect(() => {
     const previous = previousLocation.current;
-    const isFirstPaint = !scrollBootstrapped.current;
-    scrollBootstrapped.current = true;
+    if (previous && previous.key !== location.key) markClientNavigation();
 
     pauseScrollRecording();
     const action = routeChangeScrollAction({
@@ -60,12 +59,14 @@ export function Layout() {
       locationKey: location.key,
       previousPathname: previous?.pathname ?? null,
       previousLocationKey: previous?.key ?? null,
+      hash: location.hash,
+      previousHash: previous?.hash ?? null,
     });
-    previousLocation.current = { key: location.key, pathname: location.pathname };
+    previousLocation.current = { key: location.key, pathname: location.pathname, hash: location.hash };
     setActiveScrollKey(location.key);
 
-    // Initial document load is POP; do not restore a stale offset over a fresh load.
-    if (isFirstPaint) {
+    // Initial document load is POP; do not restore over a fresh load or StrictMode remount.
+    if (!hasClientNavigationStarted()) {
       resumeScrollRecording();
       return;
     }
@@ -78,13 +79,15 @@ export function Layout() {
     if (action.type === "pop-restore") {
       // Apply before paint so Back does not flash the previous page's offset.
       window.scrollTo(0, action.y);
-      const cancel = restoreScrollWhenReady(action.y, { onDone: resumeScrollRecording });
+      const cancel = restoreScrollWhenReady(action.y, {
+        onDone: (restored) => resumeScrollRecording(restored ? undefined : { preserveSaved: true }),
+      });
       return () => {
         cancel();
       };
     }
     resumeScrollRecording();
-  }, [location.key, location.pathname, navigationType]);
+  }, [location.key, location.pathname, location.hash, navigationType]);
 
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => {

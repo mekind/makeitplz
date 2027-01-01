@@ -30,6 +30,8 @@ let activeScrollKey: string | null = null;
 let recordingScroll = true;
 let scrollRaf = 0;
 let recorderInstalled = false;
+/** False until the first in-app location.key change; survives StrictMode remounts. */
+let clientNavigationStarted = false;
 
 type SessionStore = {
   getItem(key: string): string | null;
@@ -208,9 +210,35 @@ export function pauseScrollRecording(): void {
   recordingScroll = false;
 }
 
-export function resumeScrollRecording(): void {
+export function resumeScrollRecording(opts?: { preserveSaved?: boolean }): void {
   recordingScroll = true;
+  // An incomplete restore must not replace the original offset with a clamped Y.
+  if (opts?.preserveSaved) return;
   if (activeScrollKey) rememberScrollPosition(activeScrollKey, currentScrollY());
+}
+
+export function isRecordingScroll(): boolean {
+  return recordingScroll;
+}
+
+export function markClientNavigation(): void {
+  clientNavigationStarted = true;
+}
+
+export function hasClientNavigationStarted(): boolean {
+  return clientNavigationStarted;
+}
+
+/** Hash-only history updates keep the same location.key and must not freeze recording. */
+export function shouldPauseRecordingOnPop(nextKey: string | null | undefined): boolean {
+  if (!nextKey || !activeScrollKey) return true;
+  return nextKey !== activeScrollKey;
+}
+
+function historyLocationKey(): string | null {
+  const hist = (globalThis as { history?: { state?: { key?: string } | null } }).history;
+  const key = hist?.state?.key;
+  return typeof key === "string" && key.length > 0 ? key : "default";
 }
 
 function recordActiveScroll(): void {
@@ -251,6 +279,8 @@ export function installScrollRecorder(): () => void {
   const onPopState = () => {
     // Pause before React paints the restored route so Back cannot overwrite
     // the leaving page with a clamped or in-between scrollY.
+    // Same-key hash changes (skip link, in-page anchors) are not Back/Forward.
+    if (!shouldPauseRecordingOnPop(historyLocationKey())) return;
     pauseScrollRecording();
   };
 
@@ -295,7 +325,7 @@ export function restoreScrollWhenReady(
     scrollTo?: (top: number) => void;
     schedule?: (fn: () => void) => TimerHandle;
     cancel?: (id: TimerHandle) => void;
-    onDone?: () => void;
+    onDone?: (restored: boolean) => void;
   },
 ): () => void {
   const host = globalThis as unknown as DomHost;
@@ -333,7 +363,7 @@ export function restoreScrollWhenReady(
   const stopForUser = () => {
     cancelled = true;
     if (handle !== undefined) cancelFrame(handle);
-    opts?.onDone?.();
+    opts?.onDone?.(true);
   };
 
   const userEvents = ["wheel", "touchstart", "keydown"] as const;
@@ -341,9 +371,9 @@ export function restoreScrollWhenReady(
     host.addEventListener?.(type, stopForUser, { passive: true });
   }
 
-  const finish = () => {
+  const finish = (restored: boolean) => {
     for (const type of userEvents) host.removeEventListener?.(type, stopForUser);
-    opts?.onDone?.();
+    opts?.onDone?.(restored);
   };
 
   const tick = () => {
@@ -357,7 +387,7 @@ export function restoreScrollWhenReady(
     }
     if (now() - started >= timeoutMs) {
       if (tallEnough) scrollTo(y);
-      finish();
+      finish(tallEnough && Math.abs(getScrollY() - y) <= 1);
       return;
     }
     handle = schedule(tick);
@@ -381,6 +411,7 @@ export function resetRunnerScrollForTests(opts?: { documentLanding?: boolean }):
   activeScrollKey = null;
   recordingScroll = true;
   scrollRaf = 0;
+  clientNavigationStarted = false;
   try {
     sessionStore()?.removeItem(SCROLL_STORE_KEY);
   } catch {
@@ -401,7 +432,20 @@ export function routeChangeScrollAction(input: {
   locationKey: string;
   previousPathname?: string | null;
   previousLocationKey?: string | null;
+  hash?: string | null;
+  previousHash?: string | null;
 }): RouteScrollAction {
+  const hashOnly =
+    input.previousPathname != null &&
+    input.previousPathname === input.pathname &&
+    (input.previousHash ?? "") !== (input.hash ?? "");
+  if (hashOnly && input.navigationType !== "POP") {
+    return { type: "preserve" };
+  }
+  if (hashOnly && input.previousLocationKey === input.locationKey) {
+    return { type: "preserve" };
+  }
+
   if (input.navigationType === "POP") {
     // Back/Forward must not honor a leftover guestbook request.
     clearRunnerScrollRequest();
