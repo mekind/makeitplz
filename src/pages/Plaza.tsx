@@ -221,8 +221,8 @@ export function Plaza() {
     if (!home || !home.week.voteOpen || proposal.status !== "voting") return;
     const was = votes.has(proposal.id);
     const delta = was ? -1 : 1;
-    // Cached Plaza is clickable before the mount refresh returns.
-    loadSeq.current += 1;
+    const previousVotes = new Set(votes);
+    const previousHome = home;
     setVotes((current) => {
       const next = new Set(current);
       if (was) next.delete(proposal.id);
@@ -241,12 +241,17 @@ export function Plaza() {
       writeHomeCache(next);
       return next;
     });
+    let confirmed = false;
     try {
       const turnstileToken = await getTurnstileToken(home.turnstileSiteKey);
       const result = await api<{ voted: boolean; voteCount: number }>(`/api/proposals/${proposal.id}/vote`, {
         method: "POST",
         body: JSON.stringify({ turnstileToken }),
       });
+      confirmed = true;
+      // Invalidate refreshes that started before this vote landed.
+      loadSeq.current += 1;
+      const seq = loadSeq.current;
       setVotes((current) => {
         const next = new Set(current);
         if (result.voted) next.add(proposal.id);
@@ -254,10 +259,16 @@ export function Plaza() {
         writeVoteCache([...next]);
         return next;
       });
-      const seq = loadSeq.current;
       const nextHome = await api<HomeResponse>("/api/home");
       if (seq !== loadSeq.current) return;
       rememberHome(nextHome);
+      try {
+        const me = await api<{ votes: string[] }>("/api/me");
+        if (seq !== loadSeq.current) return;
+        rememberVotes(new Set(me.votes));
+      } catch {
+        // Keep the confirmed vote membership if identity refresh fails.
+      }
       if (result.voted) {
         const ranked = sortProposals(nextHome.proposals, "votes");
         const rank = ranked.findIndex((item) => item.id === proposal.id) + 1;
@@ -265,6 +276,10 @@ export function Plaza() {
         if (rank > 0) toast(`지금 ${rank}위 · ${voteCount}표`);
       }
     } catch (reason) {
+      if (!confirmed) {
+        rememberVotes(previousVotes);
+        rememberHome(previousHome);
+      }
       toast(explainApiError(reason, "투표하지 못했어요."));
       await load();
     }
