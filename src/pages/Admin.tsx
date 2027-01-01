@@ -61,15 +61,30 @@ export function Admin() {
   const [featureIds, setFeatureIds] = useState<Record<string, string>>({});
 
   /**
-   * /admin 열릴 때마다 rollover를 먼저 돌립니다.
-   * 동점 주는 승자를 자동으로 고르지 않고 carryProcessed를 그대로 둡니다(멱등).
-   * 운영자가 동점 후보를 고른 뒤에는 이미 finalize된 주라 반복 호출해도 이월이 늘지 않습니다.
+   * 개요만 불러옵니다. 시드·이월은 서버가 사전 런칭 주를 건너뛰며,
+   * /admin 진입만으로 rollover를 돌리지 않습니다(닫힌 런칭 회차는 아래 버튼으로).
    */
   async function load(): Promise<void> {
-    await api("/api/admin/rollover", { method: "POST", body: "{}" });
     const next = await api<Overview>("/api/admin/overview");
     setData(next);
     setError("");
+  }
+
+  async function runRollover(): Promise<void> {
+    if (
+      !window.confirm(
+        "시드·닫힌 런칭 회차 이월을 실행할까요? 사전 런칭 주는 서버에서 건너뜁니다.",
+      )
+    ) {
+      return;
+    }
+    try {
+      await api("/api/admin/rollover", { method: "POST", body: "{}" });
+      toast("시드·이월을 반영했어요.");
+      await load();
+    } catch (reasonError) {
+      toast(reasonError instanceof ApiError ? reasonError.message : "이월에 실패했어요.");
+    }
   }
 
   useEffect(() => {
@@ -156,6 +171,10 @@ export function Admin() {
       <header className="page-head">
         <p className="kicker">ADMIN</p>
         <h1>관리</h1>
+        <p className="muted">시드·닫힌 런칭 회차 이월은 필요할 때만 실행하세요. 사전 런칭 주(launchDate 이전)는 서버에서 건너뜁니다.</p>
+        <button className="btn btn-primary" type="button" onClick={() => void runRollover()}>
+          시드·이월 실행
+        </button>
       </header>
       {data.devBypass ? <p className="admin-banner">로컬 관리자 우회가 켜져 있어요. 프로덕션에서는 ADMIN_TOKEN 또는 검증된 Access JWT만 통과합니다.</p> : null}
 
@@ -388,9 +407,11 @@ export function Admin() {
                 <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/ship`, { featureId: proposal.featureId ?? "" })}>
                   배포 완료
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/restore`)}>
-                  투표 중으로
-                </button>
+                {proposal.status === "pending" ? null : (
+                  <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/restore`)}>
+                    투표 중으로
+                  </button>
+                )}
                 {proposal.status === "pending" ? (
                   <>
                     <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/approve`)}>

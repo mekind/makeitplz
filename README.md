@@ -56,7 +56,7 @@ pnpm db:seed:local
 pnpm dev
 ```
 
-서버가 뜬 뒤 한 번 롤오버합니다. 런칭 이후 닫힌 주의 이월은 광장 읽기·쓰기에서도 가드된 lazy rollover로 처리합니다. 시드와 런칭 전 주 이월은 관리자 롤오버가 담당합니다.
+서버가 뜬 뒤 시드·이월은 관리 화면의 「시드·이월 실행」버튼(확인 대화상자)으로 돌리거나, 아래처럼 한 번 호출합니다. `/admin`을 열기만 해서는 롤오버가 실행되지 않습니다. 런칭 이후 닫힌 주의 이월은 광장 읽기·쓰기에서도 가드된 lazy rollover로 처리합니다. 사전 런칭 주(launchDate 이전)는 관리자 롤오버에서도 건너뜁니다.
 
 ```bash
 curl -X POST http://127.0.0.1:8788/api/admin/rollover -H "content-type: application/json" --data '{}'
@@ -67,7 +67,7 @@ curl -X POST http://127.0.0.1:8788/api/admin/rollover -H "content-type: applicat
 - 광장 `/` — 제안, 투표, 금요일 마감과 목요일 공개 목표
 - 박물관 `/gallery` — Week 0 포모도로, 픽셀 펫, 한 줄 방명록
 - 명예의 전당 `/hall` — 배포된 기능 기록
-- 관리 `/admin` — 로컬은 `ENVIRONMENT=development`이고 `ADMIN_DEV_BYPASS=1`일 때만 바로 열립니다. 프로덕션은 `ADMIN_TOKEN`이 필요합니다.
+- 관리 `/admin` — 로컬은 `ENVIRONMENT=development`이고 `ADMIN_DEV_BYPASS=1`일 때만 바로 열립니다. 프로덕션은 `ADMIN_TOKEN`이 필요합니다. 시드·이월은 화면의 실행 버튼으로만 돌립니다.
 
 개발자 참고: 런칭 전 광장은 `SCHEDULE.launchPlazaAt`(2027-01-03 21:00 KST)까지 2026-12-28 회차를 보여 줍니다.
 

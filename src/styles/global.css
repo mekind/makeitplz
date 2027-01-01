@@ -149,7 +149,13 @@ svg { display: block; }
   border-top: 1px solid var(--mip-line);
   color: var(--mip-muted);
 }
-.site-footer a { display: inline-flex; align-items: center; min-height: var(--mip-touch); }
+.site-footer a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--mip-touch);
+  min-width: var(--mip-touch);
+}
 .footer-privacy, .footer-source {
   max-width: 42rem;
   margin-top: 8px;

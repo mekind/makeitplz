@@ -86,6 +86,7 @@ app.use("*", async (c, next) => {
 });
 
 app.use("/api/admin/*", async (c, next) => {
+  c.header("Cache-Control", "no-store");
   if (!(await adminAccess(c)).ok) throw new HttpError(401, "관리자만 열 수 있어요.", "unauthorized");
   await next();
 });
@@ -187,7 +188,7 @@ app.post("/api/proposals", async (c) => {
   const proposerName = nickname
     ? cleanLine(nickname, { min: 1, max: 16, empty: "닉네임을 입력해 주세요.", long: "닉네임은 16자 이하로 적어 주세요." })
     : "익명";
-  await consumeRateLimit(getDb(c.env.DB), "proposal", await ipHash(c), proposalRateRules(new Date()));
+  await consumeRateLimit(c.env.DB, "proposal", await ipHash(c), proposalRateRules(new Date()));
   const created = await createProposal(c.env, { title, detail, proposerName });
   return c.json(created, 201);
 });
@@ -195,15 +196,16 @@ app.post("/api/proposals", async (c) => {
 app.post("/api/proposals/:id/vote", async (c) => {
   const body = await readJson(c);
   await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
-  await consumeRateLimit(getDb(c.env.DB), "vote", await ipHash(c), voteRateRules(new Date()));
+  const voterIp = await ipHash(c);
+  await consumeRateLimit(c.env.DB, "vote", voterIp, voteRateRules(new Date()));
   const voterHash = await ensureVoter(c);
-  return c.json(await toggleVote(c.env, c.req.param("id"), voterHash));
+  return c.json(await toggleVote(c.env, c.req.param("id"), voterHash, voterIp));
 });
 
 app.post("/api/proposals/:id/report", async (c) => {
   const body = await readJson(c);
   await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
-  await consumeRateLimit(getDb(c.env.DB), "report", await ipHash(c), reportRateRules(new Date()));
+  await consumeRateLimit(c.env.DB, "report", await ipHash(c), reportRateRules(new Date()));
   const reporterHash = await ensureVoter(c);
   return c.json(await reportProposal(c.env, c.req.param("id"), reporterHash, await ipHash(c)));
 });
@@ -221,7 +223,7 @@ app.post("/api/guestbook", async (c) => {
     empty: "한 줄을 적어 주세요.",
     long: "한 줄은 40자까지예요.",
   });
-  await consumeRateLimit(getDb(c.env.DB), "guestbook", await ipHash(c), guestbookRateRules(new Date()));
+  await consumeRateLimit(c.env.DB, "guestbook", await ipHash(c), guestbookRateRules(new Date()));
   return c.json({ entry: await createGuestbook(c.env, nickname, message) }, 201);
 });
 
@@ -232,11 +234,10 @@ app.get("/api/admin/overview", async (c) => {
 
 /** Separate from overview so scheduled jobs keep the existing overview shape. */
 app.get("/api/admin/referrals", async (c) => {
-  c.header("Cache-Control", "no-store");
   return c.json(await listReferralStats(c.env));
 });
 
-/** Admin load() calls this on every /admin open. Tie weeks stay unprocessed (no auto-winner). */
+/** Explicit admin action only — never auto-run from opening /admin. */
 app.post("/api/admin/rollover", async (c) => {
   await prepareDb(c.env);
   await withStep("audit_rollover", () => auditRollover(c.env));

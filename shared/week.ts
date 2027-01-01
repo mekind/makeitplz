@@ -216,18 +216,37 @@ function launchRoundMonday(now: Date): Ymd {
   return monday;
 }
 
+export function isPreLaunch(now = new Date()): boolean {
+  return now.getTime() < Date.parse(SCHEDULE.launchPlazaAt);
+}
+
+/** 1회차 투표 시작 시각 문구. SCHEDULE.launchPlazaAt 기준. */
+export function formatLaunchPlazaStart(): string {
+  return `${formatKstMdDowTime(SCHEDULE.launchPlazaAt)} KST`;
+}
+
+/** 광장 상태줄용 런칭 준비 문구. */
+export function preLaunchStatusText(): string {
+  return `런칭 준비 중 · 1회차 투표 ${formatLaunchPlazaStart()} 시작`;
+}
+
+/** 사전 런칭 주 투표 거절 메시지. */
+export function preLaunchVoteMessage(): string {
+  return `1회차 투표는 ${formatLaunchPlazaStart()}에 시작해요.`;
+}
+
 /** 광장에 보여줄 회차. 런칭 전에는 일요일 21:00, 이후에는 금요일 23:59 마감과 동시에 다음 회차로 넘어갑니다. */
 export function currentWeek(now = new Date()): WeekView {
   const parts = kstParts(now);
-  if (now.getTime() < Date.parse(SCHEDULE.launchPlazaAt)) {
+  if (isPreLaunch(now)) {
     let monday = mondayOf(parts);
     let week = buildWeek(monday, parts);
     if (now.getTime() >= Date.parse(week.switchesAt)) {
       monday = addDays(monday.year, monday.month, monday.day, 7);
       week = buildWeek(monday, parts);
     }
-    const voteOpen = now.getTime() <= Date.parse(week.voteDeadlineAt);
-    return { ...week, voteOpen, phase: voteOpen ? "voting" : "building" };
+    // 런칭 광장 전환 전까지는 전시만 — 투표는 1회차 시작 시각에 엽니다.
+    return { ...week, voteOpen: false, phase: "building" };
   }
   const monday = launchRoundMonday(now);
   const week = buildWeek(monday, parts);
@@ -250,8 +269,9 @@ export function weekFromMondayId(id: string): WeekView {
   return { ...times, phase: "voting", dDay: 0, voteOpen: true };
 }
 
-/** 투표가 열린 주. 런칭 전 주말에만 다음 주 광장으로 제안을 넣습니다. */
+/** 투표가 열린 주. 런칭 전에는 1회차(launchDate)로 넣고, 이후 마감 뒤에는 다음 회차로 넣습니다. */
 export function submissionWeek(now = new Date()): WeekView {
+  if (isPreLaunch(now)) return weekFromMondayId(SCHEDULE.launchDate);
   const current = currentWeek(now);
   if (current.voteOpen) return current;
   return weekFromMondayId(shiftWeekId(current.id, 7));

@@ -40,6 +40,30 @@ export const SITE_TITLE = `MakeItPlz 만들어주세요 | ${SITE_HEADLINE}`;
 /** 정적·동적 OG 기본 이미지. 공유 페이지·index.html 이 경로를 씁니다. */
 export const DEFAULT_OG_IMAGE_PATH = "/og/og-light-v2.png";
 
+/** HTML 셸(Pages function)용 경로별 메타. 크롤러는 SPA title 갱신 전에 이걸 봅니다. */
+export const PAGE_META = {
+  home: {
+    path: "/",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
+  gallery: {
+    path: "/gallery",
+    title: "박물관 | MakeItPlz 만들어주세요",
+    description: "매주 투표로 정해 실제로 붙인 기능들을 박물관에서 바로 써 보세요.",
+  },
+  hall: {
+    path: "/hall",
+    title: "명예의 전당 | MakeItPlz 만들어주세요",
+    description: "목요일 공개를 목표로 실제로 올라간 기능과 시즌 기록을 모았습니다.",
+  },
+  admin: {
+    path: "/admin",
+    title: "관리 | MakeItPlz 만들어주세요",
+    description: SITE_DESCRIPTION,
+  },
+} as const;
+
 /** CONTACT_EMAIL 로 바꾸고 싶을 때 예: kind: "email", href: "mailto:you@example.com", label: "you@example.com" */
 export type ContactConfig = typeof CONTACT;
 
@@ -117,10 +141,10 @@ export const PLAZA_RULES = {
   summary: `투표 4회 시험 운영(1/4~${mdKo(FOURTH_CLOSE)}) · 목요일 배포 목표 · 큰 기능은 축소 구현`,
   bullets: [
     `시험 운영: 2027-01-04(월)~${ymdKo(FOURTH_CLOSE)}에 투표를 4회 진행합니다. 첫 회차는 ${FIRST_WINDOW.replace("–", "~")}의 5일이고, 첫 배포는 ${mdKo(FIRST_SHIP)}(목), 마지막 배포는 ${mdKo(FOURTH_SHIP)}(목)이 목표입니다.`,
-    `일정: 투표는 ${openWeekdayKo()}요일부터 ${closeWeekdayKo()}요일까지 7일 동안 열려 있고 매주 ${closeWeekdayKo()}요일 ${formatCloseClock()}에 마감하며, 마감과 동시에 다음 회차가 시작됩니다. 1등 기능은 다음 주 목요일 21:00 배포가 목표이며, 늦어도 그 주 ${closeWeekdayKo()}요일 ${formatCloseClock()} 마감 전까지 배포합니다.`,
+    `일정: 투표는 ${openWeekdayKo()}요일부터 ${closeWeekdayKo()}요일까지 7일 동안 열려 있고 매주 ${closeWeekdayKo()}요일 ${formatCloseClock()} KST에 마감하며, 마감과 동시에 다음 회차가 시작됩니다. 1등 기능은 다음 주 목요일 21:00 KST 배포가 목표이며, 늦어도 그 주 ${closeWeekdayKo()}요일 ${formatCloseClock()} KST 마감 전까지 배포합니다.`,
     "축소 구현: 1등 기능을 한 주에 쓸 수 있는 4~6시간 안에 그대로 만들기 어려우면 범위를 줄여 구현합니다.",
     "차순위: 축소해도 구현할 수 없으면 사유를 공개하고 다음 순위 기능을 구현합니다.",
-    `스킵 회차: 쉬는 회차는 월 1회까지 미리 공지합니다. 목요일 목표보다 늦어지면 X/Threads에 알리고, 그 주 ${closeWeekdayKo()}요일 마감까지 끝내지 못한 기능은 다음 회차에 우선 처리합니다.`,
+    `스킵 회차: 쉬는 회차는 월 1회까지 미리 공지합니다. 목요일 목표보다 늦어지면 X/Threads에 알리고, 그 주 ${closeWeekdayKo()}요일 ${formatCloseClock()} KST 마감까지 끝내지 못한 기능은 다음 회차에 우선 처리합니다.`,
     "동점·0표: 최다 득표가 동점이면 운영자가 동점 후보 중에서 고르고, 모두 0표면 그 회차는 1등을 정하지 않습니다.",
     "시험 운영이 끝나면 기존 기능과 데이터는 유지한 채 계속 운영, 격주 운영, 종료 중 하나를 정합니다.",
   ],

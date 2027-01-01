@@ -230,12 +230,16 @@
   position: relative;
   border: 0;
   background: transparent;
-  padding: 10px 0 12px;
+  padding: 0 4px;
   font-size: var(--mip-text-md);
   font-weight: 600;
   color: var(--mip-muted);
   white-space: nowrap;
   min-height: var(--mip-touch);
+  min-width: var(--mip-touch);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .ui-tab.is-on { color: var(--mip-ink); font-weight: 700; }
 .ui-tab.is-on::after {
@@ -257,12 +261,16 @@
 .ui-segment {
   border: 0;
   background: transparent;
-  padding: 6px 10px;
+  padding: 0 12px;
   border-radius: 7px;
   font-size: var(--mip-text-sm);
   font-weight: 600;
   color: var(--mip-ink-2);
-  min-height: 32px;
+  min-height: var(--mip-touch);
+  min-width: var(--mip-touch);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .ui-segment.is-on {
   background: var(--mip-surface);
