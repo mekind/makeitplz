@@ -314,6 +314,12 @@ describe("feature kit — without migration 0007", () => {
     expect(inc.status).toBe(200);
     expect(inc.json?.value).toBe(1);
 
+    bare.exec("ALTER TABLE feature_kv RENAME COLUMN value_json TO value");
+    const broken = await call("/api/f/_template/kv/demo_counter", {}, {}, bareEnv);
+    expect(broken.status).toBe(503);
+    const homeAfter = await call("/api/home", {}, {}, bareEnv);
+    expect(homeAfter.status).toBe(200);
+
     bare.exec(`INSERT INTO settings ("key", value) VALUES ('llm_monthly_budget', '10')`);
     await expect(
       assertLlmAllowed({ ...bareEnv, LLM_API_KEY: "sk-test" }, "_template", "actor", createSettingsCache()),

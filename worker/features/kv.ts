@@ -28,7 +28,7 @@ export function assertKvValueSize(value: string): void {
 
 function missingTable(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /no such table:\s*feature_kv/i.test(message);
+  return /no such table:\s*feature_kv/i.test(message) || /no such column:\s*value_json/i.test(message);
 }
 
 export async function kvGet(
