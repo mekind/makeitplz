@@ -21,7 +21,7 @@ export const CATEGORY_LABEL: Record<FeatureCategory, string> = {
 export const STATUS_LABEL: Record<ProposalStatus, string> = {
   pending: "승인 대기",
   voting: "투표 중",
-  winner: "이번 주 1등",
+  winner: "이번 회차 1등",
   shipped: "배포 완료",
   impossible: "구현 불가",
   blinded: "가림",
@@ -96,7 +96,7 @@ export interface PendingTie {
  * - voting: 투표 중
  * - pending_leader: 마감 후 단독 최다이나 아직 winner 미반영
  * - winner: status=winner
- * - shipped: 이번 주 1등이 이미 배포됨
+ * - shipped: 이번 회차 1등이 이미 배포됨
  * - tie: 동점 대기
  * - no_winner: 전원 0표 등으로 1등 없음
  */

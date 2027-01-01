@@ -163,7 +163,7 @@ export function Admin() {
         <section className="stack tie-queue" aria-label="동점 대기">
           <h2>동점 대기</h2>
           <p className="admin-banner tie-banner">
-            투표 마감 후 최다 득표가 동점이에요. 아래 후보 중 하나만 고르면 그 주가 확정되고 차순위가 이월됩니다.
+            투표 마감 후 최다 득표가 동점이에요. 아래 후보 중 하나만 고르면 그 회차가 확정되고 차순위가 이월됩니다.
           </p>
           {(data.pendingTies ?? []).map((tie) => (
             <article key={tie.weekId} className="tie-week">
@@ -320,7 +320,7 @@ export function Admin() {
                 <span className="badge pending">제안 · 승인 대기</span>
               </div>
               <p className="meta">
-                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 주차 {proposal.weekId}
+                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 회차 {proposal.weekId}
               </p>
               {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
               <div className="admin-actions">
@@ -376,13 +376,13 @@ export function Admin() {
                 <span className={`badge ${proposal.status}`}>{STATUS_LABEL[proposal.status]}</span>
               </div>
               <p className="meta">
-                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 주차 {proposal.weekId} · <span className="mono">{proposal.voteCount}</span>표 · 신고 {proposal.reportCount}
+                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 회차 {proposal.weekId} · <span className="mono">{proposal.voteCount}</span>표 · 신고 {proposal.reportCount}
               </p>
               {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
               <div className="admin-actions">
                 {pendingTieWeekIds.has(proposal.weekId) ? null : (
                   <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/winner`)}>
-                    이번 주 1등
+                    이번 회차 1등
                   </button>
                 )}
                 <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/ship`, { featureId: proposal.featureId ?? "" })}>

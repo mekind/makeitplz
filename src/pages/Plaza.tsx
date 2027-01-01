@@ -39,7 +39,7 @@ type Sort = "votes" | "new";
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "전체" },
   { id: "voting", label: "투표 중" },
-  { id: "winner", label: "이번 주 1등" },
+  { id: "winner", label: "이번 회차 1등" },
   { id: "shipped", label: "배포 완료" },
   { id: "impossible", label: "구현 불가" },
 ];
