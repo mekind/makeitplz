@@ -122,6 +122,7 @@ async function ensureWeek0(db: AppDb): Promise<void> {
           category: feature.category,
           featureId: feature.featureId,
           createdAt: feature.createdAt,
+          approvedAt: feature.createdAt,
           shippedAt: WEEK0.shipsAt,
         })
         .onConflictDoNothing(),
@@ -135,8 +136,9 @@ async function seedCandidates(db: AppDb, now: Date): Promise<void> {
   const base = Date.parse("2026-12-21T00:10:00.000Z");
   await db.batch([
     weekInsert(db, week, { carryProcessed: 0, finalized: 0 }),
-    ...LAUNCH_CANDIDATES.map((item, index) =>
-      db
+    ...LAUNCH_CANDIDATES.map((item, index) => {
+      const createdAt = new Date(base + index * 60_000).toISOString();
+      return db
         .insert(proposals)
         .values({
           id: item.id,
@@ -150,10 +152,11 @@ async function seedCandidates(db: AppDb, now: Date): Promise<void> {
           carryCount: 0,
           reportCount: 0,
           category: item.category,
-          createdAt: new Date(base + index * 60_000).toISOString(),
+          createdAt,
+          approvedAt: createdAt,
         })
-        .onConflictDoNothing(),
-    ),
+        .onConflictDoNothing();
+    }),
     db
       .insert(settings)
       .values({ key: "candidates_seeded", value: "1" })
@@ -237,6 +240,7 @@ async function carryWeek(db: AppDb, week: typeof weeks.$inferSelect): Promise<"d
         category: row.category,
         sourceProposalId: row.id,
         createdAt,
+        approvedAt: createdAt,
       })
       .onConflictDoNothing(),
   );

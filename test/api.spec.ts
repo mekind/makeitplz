@@ -2151,7 +2151,7 @@ describe("vote integrity and approval hardening", () => {
       });
     }
     await db.update(proposals).set({ reportCount: 4 }).where(eq(proposals.id, id));
-    // Public report API must not reveal pending (M-4); auto-hide must not flip pending → blinded (M-3).
+    // Public report API must not reveal pending; auto-hide must not flip pending → blinded.
     const publicReport = await call(`/api/proposals/${id}/report`, { method: "POST", body: "{}" }, {});
     expect(publicReport.status).toBe(404);
     const row = (await db.select().from(proposals).where(eq(proposals.id, id)))[0];
@@ -2176,6 +2176,39 @@ describe("vote integrity and approval hardening", () => {
 
     await call(`/api/admin/proposals/${id}/reject`, { method: "POST", body: "{}" });
     await expect(restoreProposal(env, id)).rejects.toMatchObject({ code: "restore_unapproved" });
+  });
+
+  it("restores legacy blinded rows after approved_at backfill, but not pending", async () => {
+    const created = await call("/api/proposals", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.84" },
+      body: JSON.stringify({ title: "레거시 가림 복구 후보" }),
+    });
+    const legacyId = created.json?.proposal.id as string;
+    const db = getDb(env.DB);
+    await db.update(proposals).set({ approvedAt: null, status: "blinded" }).where(eq(proposals.id, legacyId));
+    await expect(restoreProposal(env, legacyId)).rejects.toMatchObject({ code: "restore_unapproved" });
+
+    await env.DB.prepare(
+      "UPDATE proposals SET approved_at = created_at WHERE approved_at IS NULL AND status <> 'pending'",
+    ).run();
+    const restored = await restoreProposal(env, legacyId);
+    expect(restored.status).toBe("voting");
+    expect(restored.id).toBe(legacyId);
+
+    await call("/api/admin/settings", { method: "POST", body: JSON.stringify({ requireApproval: true }) });
+    const pending = await call("/api/proposals", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.85" },
+      body: JSON.stringify({ title: "백필 제외 대기 후보" }),
+    });
+    const pendingId = pending.json?.proposal.id as string;
+    await env.DB.prepare(
+      "UPDATE proposals SET approved_at = created_at WHERE approved_at IS NULL AND status <> 'pending'",
+    ).run();
+    const pendingRow = (await db.select().from(proposals).where(eq(proposals.id, pendingId)))[0];
+    expect(pendingRow?.approvedAt).toBeNull();
+    await expect(restoreProposal(env, pendingId)).rejects.toMatchObject({ code: "restore_pending" });
   });
 
   it("returns identical 404 for pending and missing proposals on public vote/report", async () => {
