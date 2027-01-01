@@ -32,6 +32,10 @@ let scrollRaf = 0;
 let recorderInstalled = false;
 /** False until the first in-app location.key change; survives StrictMode remounts. */
 let clientNavigationStarted = false;
+/** popstate pauses recording; Layout marks the pause handled when it processes the route. */
+let pauseGeneration = 0;
+let handledPauseGeneration = 0;
+let unhandledPauseRaf = 0;
 
 type SessionStore = {
   getItem(key: string): string | null;
@@ -217,6 +221,11 @@ export function pauseScrollRecording(): void {
   recordingScroll = false;
 }
 
+/** Layout handled the current popstate pause, so the fallback must not resume early. */
+export function markRouteScrollHandled(): void {
+  handledPauseGeneration = pauseGeneration;
+}
+
 export function resumeScrollRecording(_opts?: { preserveSaved?: boolean }): void {
   // Do not read scrollY here: a route or hash change may already have moved it.
   // The leaving offset was recorded by the scroll listener before navigation.
@@ -245,6 +254,23 @@ function recordActiveScroll(): void {
   rememberScrollPosition(activeScrollKey, currentScrollY());
 }
 
+/**
+ * Record the settled offset for this location after a hash move.
+ * No-ops if a later navigation already paused recording or left this entry.
+ */
+export function recordSettledScroll(locationKey: string): void {
+  if (!recordingScroll || activeScrollKey !== locationKey) return;
+  rememberScrollPosition(locationKey, currentScrollY());
+}
+
+function resumeUnhandledHashPause(): void {
+  // React Router can miss a raw hash popstate when location.key stays "default".
+  // Layout then never resumes recording, so later scrolls are not saved.
+  if (recordingScroll || handledPauseGeneration >= pauseGeneration) return;
+  recordingScroll = true;
+  if (activeScrollKey) recordSettledScroll(activeScrollKey);
+}
+
 /** Passive, rAF-throttled recorder keyed by the current location.key. */
 export function installScrollRecorder(): () => void {
   const host = globalThis as unknown as {
@@ -255,6 +281,7 @@ export function installScrollRecorder(): () => void {
     ) => void;
     removeEventListener?: (type: string, listener: () => void) => void;
     requestAnimationFrame?: (fn: () => void) => number;
+    cancelAnimationFrame?: (id: number) => void;
   };
   if (typeof host.addEventListener !== "function") return () => undefined;
 
@@ -279,6 +306,18 @@ export function installScrollRecorder(): () => void {
     // Pause before React paints so Back/hash transitions cannot overwrite
     // the leaving entry. Layout resumes recording after it handles the route.
     pauseScrollRecording();
+    pauseGeneration += 1;
+    const schedule = host.requestAnimationFrame ?? ((fn: () => void) => {
+      fn();
+      return 0;
+    });
+    if (unhandledPauseRaf) host.cancelAnimationFrame?.(unhandledPauseRaf);
+    unhandledPauseRaf = schedule(() => {
+      unhandledPauseRaf = schedule(() => {
+        unhandledPauseRaf = 0;
+        resumeUnhandledHashPause();
+      });
+    });
   };
 
   host.addEventListener("scroll", onScroll, { passive: true });
@@ -287,6 +326,8 @@ export function installScrollRecorder(): () => void {
   return () => {
     host.removeEventListener?.("scroll", onScroll);
     host.removeEventListener?.("popstate", onHistoryChange);
+    if (unhandledPauseRaf) host.cancelAnimationFrame?.(unhandledPauseRaf);
+    unhandledPauseRaf = 0;
     recorderInstalled = false;
   };
 }
@@ -409,6 +450,9 @@ export function resetRunnerScrollForTests(opts?: { documentLanding?: boolean }):
   recordingScroll = true;
   scrollRaf = 0;
   clientNavigationStarted = false;
+  pauseGeneration = 0;
+  handledPauseGeneration = 0;
+  unhandledPauseRaf = 0;
   try {
     sessionStore()?.removeItem(SCROLL_STORE_KEY);
   } catch {

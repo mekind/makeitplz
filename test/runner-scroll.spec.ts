@@ -9,9 +9,14 @@ import {
   consumeDocumentFeatureLandingScroll,
   hasPendingRunnerScroll,
   hasPendingRunnerScrollFor,
+  installScrollRecorder,
   isModifiedNavigationClick,
+  isRecordingScroll,
+  markRouteScrollHandled,
+  pauseScrollRecording,
   peekSavedScrollPosition,
   peekUnboundRunnerScroll,
+  recordSettledScroll,
   rememberScrollPosition,
   requestRunnerScroll,
   resetRunnerScrollForTests,
@@ -234,6 +239,20 @@ describe("browser Back scroll restore", () => {
     expect(peekSavedScrollPosition("k-pet")).toBe(180);
   });
 
+  it("does not copy a stale offset onto a hash entry, and records the settled Y", () => {
+    rememberScrollPosition("k-gallery", 240);
+    rememberScrollPosition("default", 57);
+    setActiveScrollKey("default");
+    resumeScrollRecording();
+    recordSettledScroll("default");
+    expect(peekSavedScrollPosition("default")).not.toBe(240);
+
+    pauseScrollRecording();
+    rememberScrollPosition("default", 57);
+    recordSettledScroll("default");
+    expect(peekSavedScrollPosition("default")).toBe(57);
+  });
+
   it("does not overwrite a saved offset from a navigation-time scrollY", () => {
     rememberScrollPosition("k-plaza", 600);
     routeChangeScrollAction({
@@ -291,6 +310,58 @@ describe("browser Back scroll restore", () => {
     setActiveScrollKey("default");
     expect(shouldPauseRecordingOnPop("default")).toBe(true);
     expect(shouldPauseRecordingOnPop("k-next")).toBe(true);
+  });
+
+  it("resumes recording when a raw hash popstate is not handled by Layout", () => {
+    const listeners = new Map<string, () => void>();
+    const frames: Array<() => void> = [];
+    const host = globalThis as unknown as {
+      addEventListener?: (type: string, listener: () => void) => void;
+      removeEventListener?: (type: string, listener: () => void) => void;
+      requestAnimationFrame?: (fn: () => void) => number;
+      cancelAnimationFrame?: (id: number) => void;
+      scrollY?: number;
+    };
+    const original = {
+      add: host.addEventListener,
+      remove: host.removeEventListener,
+      raf: host.requestAnimationFrame,
+      cancel: host.cancelAnimationFrame,
+      y: host.scrollY,
+    };
+    host.addEventListener = (type, listener) => {
+      listeners.set(type, listener);
+    };
+    host.removeEventListener = (type) => {
+      listeners.delete(type);
+    };
+    host.requestAnimationFrame = (fn) => {
+      frames.push(fn);
+      return frames.length;
+    };
+    host.cancelAnimationFrame = () => undefined;
+    host.scrollY = 57;
+    const stop = installScrollRecorder();
+    setActiveScrollKey("default");
+    listeners.get("popstate")?.();
+    expect(isRecordingScroll()).toBe(false);
+    frames.shift()?.();
+    frames.shift()?.();
+    expect(isRecordingScroll()).toBe(true);
+    expect(peekSavedScrollPosition("default")).toBe(57);
+
+    listeners.get("popstate")?.();
+    markRouteScrollHandled();
+    frames.shift()?.();
+    frames.shift()?.();
+    expect(isRecordingScroll()).toBe(false);
+
+    stop();
+    host.addEventListener = original.add;
+    host.removeEventListener = original.remove;
+    host.requestAnimationFrame = original.raf;
+    host.cancelAnimationFrame = original.cancel;
+    host.scrollY = original.y;
   });
 
   it("preserves scroll on a same-path hash change", () => {

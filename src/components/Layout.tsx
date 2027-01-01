@@ -5,9 +5,11 @@ import { trackReferralVisit } from "@/lib/referral";
 import {
   carryScrollPosition,
   hasClientNavigationStarted,
+  recordSettledScroll,
   installScrollRecorder,
   isModifiedNavigationClick,
   markClientNavigation,
+  markRouteScrollHandled,
   pauseScrollRecording,
   requestRunnerScroll,
   restoreScrollWhenReady,
@@ -54,6 +56,7 @@ export function Layout() {
     if (previous && previous.key !== location.key) markClientNavigation();
 
     pauseScrollRecording();
+    markRouteScrollHandled();
     const action = routeChangeScrollAction({
       navigationType,
       pathname: location.pathname,
@@ -88,11 +91,23 @@ export function Layout() {
         cancel();
       };
     }
-    if (action.type === "preserve" && previous?.key) {
+    const hashOnly = Boolean(previous && previous.pathname === location.pathname && previous.hash !== location.hash);
+    if (action.type === "preserve" && previous?.key && !hashOnly) {
       // Same-section navigation can keep a non-zero Y without firing scroll.
+      // Hash moves change Y, so copying the previous offset would stale the new entry.
       carryScrollPosition(previous.key, location.key);
     }
     resumeScrollRecording();
+    if (hashOnly) {
+      const key = location.key;
+      const frame = window.requestAnimationFrame(() => {
+        // After the anchor settles; skip if a later navigation already left this entry.
+        recordSettledScroll(key);
+      });
+      return () => {
+        window.cancelAnimationFrame(frame);
+      };
+    }
   }, [location.key, location.pathname, location.hash, navigationType]);
 
   useEffect(() => {
