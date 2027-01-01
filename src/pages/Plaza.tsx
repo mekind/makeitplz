@@ -74,19 +74,37 @@ export function Plaza() {
   const [pendingShareNotice, setPendingShareNotice] = useState(false);
   const [submittedProposalId, setSubmittedProposalId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const loadSeq = useRef(0);
   const highlight = new URLSearchParams(window.location.search).get("highlight");
 
+  function rememberHome(next: HomeResponse | null): void {
+    if (next) writeHomeCache(next);
+    setHome(next);
+  }
+
+  function rememberVotes(next: Set<string>): void {
+    writeVoteCache([...next]);
+    setVotes(next);
+  }
+
   async function load(): Promise<void> {
-    const nextHome = await api<HomeResponse>("/api/home");
-    writeHomeCache(nextHome);
-    setHome(nextHome);
-    setError("");
+    const seq = ++loadSeq.current;
     try {
-      const me = await api<{ votes: string[] }>("/api/me");
-      writeVoteCache(me.votes);
-      setVotes(new Set(me.votes));
-    } catch {
-      setVotes(new Set());
+      const nextHome = await api<HomeResponse>("/api/home");
+      if (seq !== loadSeq.current) return;
+      rememberHome(nextHome);
+      setError("");
+      try {
+        const me = await api<{ votes: string[] }>("/api/me");
+        if (seq !== loadSeq.current) return;
+        rememberVotes(new Set(me.votes));
+      } catch {
+        if (seq !== loadSeq.current) return;
+        rememberVotes(new Set());
+      }
+    } catch (reason) {
+      if (seq !== loadSeq.current) return;
+      throw reason;
     }
   }
 
@@ -165,14 +183,17 @@ export function Plaza() {
       } else if (created.proposal) {
         setPendingShareNotice(false);
         if (!created.queued) {
-          setHome((current) =>
-            current
-              ? {
-                  ...current,
-                  proposals: [created.proposal!, ...current.proposals.filter((item) => item.id !== created.proposal!.id)],
-                }
-              : current,
-          );
+          // Drop an older in-flight refresh so it cannot undo this submit.
+          loadSeq.current += 1;
+          setHome((current) => {
+            if (!current) return current;
+            const next = {
+              ...current,
+              proposals: [created.proposal!, ...current.proposals.filter((item) => item.id !== created.proposal!.id)],
+            };
+            writeHomeCache(next);
+            return next;
+          });
         }
         const base = created.queued ? "다음 회차 광장에 올려 둘게요." : approvalCopy;
         const url = `${window.location.origin}/p/${created.proposal.id}`;
@@ -200,22 +221,26 @@ export function Plaza() {
     if (!home || !home.week.voteOpen || proposal.status !== "voting") return;
     const was = votes.has(proposal.id);
     const delta = was ? -1 : 1;
+    // Cached Plaza is clickable before the mount refresh returns.
+    loadSeq.current += 1;
     setVotes((current) => {
       const next = new Set(current);
       if (was) next.delete(proposal.id);
       else next.add(proposal.id);
+      writeVoteCache([...next]);
       return next;
     });
-    setHome((current) =>
-      current
-        ? {
-            ...current,
-            proposals: current.proposals.map((item) =>
-              item.id === proposal.id ? { ...item, voteCount: Math.max(0, item.voteCount + delta) } : item,
-            ),
-          }
-        : current,
-    );
+    setHome((current) => {
+      if (!current) return current;
+      const next = {
+        ...current,
+        proposals: current.proposals.map((item) =>
+          item.id === proposal.id ? { ...item, voteCount: Math.max(0, item.voteCount + delta) } : item,
+        ),
+      };
+      writeHomeCache(next);
+      return next;
+    });
     try {
       const turnstileToken = await getTurnstileToken(home.turnstileSiteKey);
       const result = await api<{ voted: boolean; voteCount: number }>(`/api/proposals/${proposal.id}/vote`, {
@@ -226,10 +251,13 @@ export function Plaza() {
         const next = new Set(current);
         if (result.voted) next.add(proposal.id);
         else next.delete(proposal.id);
+        writeVoteCache([...next]);
         return next;
       });
+      const seq = loadSeq.current;
       const nextHome = await api<HomeResponse>("/api/home");
-      setHome(nextHome);
+      if (seq !== loadSeq.current) return;
+      rememberHome(nextHome);
       if (result.voted) {
         const ranked = sortProposals(nextHome.proposals, "votes");
         const rank = ranked.findIndex((item) => item.id === proposal.id) + 1;
