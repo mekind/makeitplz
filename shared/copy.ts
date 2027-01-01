@@ -134,13 +134,14 @@ const FOURTH_CLOSE = trialCloseIso(SCHEDULE.trialRounds);
 const FIRST_SHIP = trialShipIso(1);
 const FOURTH_SHIP = trialShipIso(SCHEDULE.trialRounds);
 const FIRST_WINDOW = weekTimesFromMondayId(SCHEDULE.launchDate).label;
+const TRIAL_START = SCHEDULE.launchPlazaAt;
 
 /** 광장 히어로 근처 운영 규칙. 요약은 항상 보이고, 상세는 RulesBanner에서 펼칩니다. */
 export const PLAZA_RULES = {
   title: "이번 시즌 운영 안내",
-  summary: `투표 4회 시험 운영(1/4~${mdKo(FOURTH_CLOSE)}) · 목요일 배포 목표 · 큰 기능은 축소 구현`,
+  summary: `투표 4회 시험 운영(${mdKo(TRIAL_START)}~${mdKo(FOURTH_CLOSE)}) · 목요일 배포 목표 · 큰 기능은 축소 구현`,
   bullets: [
-    `시험 운영: 2027-01-04(월)~${ymdKo(FOURTH_CLOSE)}에 투표를 4회 진행합니다. 첫 회차는 ${FIRST_WINDOW.replace("–", "~")}의 5일이고, 첫 배포는 ${mdKo(FIRST_SHIP)}(목), 마지막 배포는 ${mdKo(FOURTH_SHIP)}(목)이 목표입니다.`,
+    `시험 운영: ${ymdKo(TRIAL_START)}~${ymdKo(FOURTH_CLOSE)}에 투표를 4회 진행합니다. 첫 회차는 ${FIRST_WINDOW.replace("–", "~")}의 7일이고, 첫 배포는 ${mdKo(FIRST_SHIP)}(목), 마지막 배포는 ${mdKo(FOURTH_SHIP)}(목)이 목표입니다.`,
     `일정: 투표는 ${openWeekdayKo()}요일부터 ${closeWeekdayKo()}요일까지 7일 동안 열려 있고 매주 ${closeWeekdayKo()}요일 ${formatCloseClock()} KST에 마감하며, 마감과 동시에 다음 회차가 시작됩니다. 1등 기능은 다음 주 목요일 21:00 KST 배포가 목표이며, 늦어도 그 주 ${closeWeekdayKo()}요일 ${formatCloseClock()} KST 마감 전까지 배포합니다.`,
     "축소 구현: 1등 기능을 한 주에 쓸 수 있는 4~6시간 안에 그대로 만들기 어려우면 범위를 줄여 구현합니다.",
     "차순위: 축소해도 구현할 수 없으면 사유를 공개하고 다음 순위 기능을 구현합니다.",
