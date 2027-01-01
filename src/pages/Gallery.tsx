@@ -40,7 +40,7 @@ export function Gallery() {
 
   return (
     <div className="stack">
-      <PageHeader title="박물관" lede="일요일마다 쌓인 기능이에요. 고르면 바로 실행돼요." />
+      <PageHeader title="박물관" lede="매주 공개를 목표로 쌓인 기능이에요. 고르면 바로 실행돼요." />
       <Tabs label="구역" className="gallery-tabs">
         {FILTERS.map((item) => (
           <Tab key={item} active={filter === item} onClick={() => setFilter(item)}>

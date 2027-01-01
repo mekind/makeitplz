@@ -284,7 +284,7 @@ svg { display: block; }
 }
 .schedule li {
   display: grid;
-  grid-template-columns: 64px 1fr;
+  grid-template-columns: minmax(7.5rem, auto) 1fr;
   gap: 8px;
   font-size: 13.5px;
   color: var(--mip-ink-2);
@@ -445,6 +445,34 @@ svg { display: block; }
 .guest-form { display: flex; gap: 8px; flex-wrap: wrap; }
 .guest-form .ui-field { flex: 1; min-width: 140px; }
 .guest-form input { min-width: 0; width: 100%; }
+.build-card {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--mip-line);
+  border-radius: var(--mip-radius-board);
+  background: var(--mip-surface);
+}
+.build-card-kicker {
+  margin: 0;
+  color: var(--mip-ink-2);
+  font-size: var(--mip-text-sm);
+  font-weight: 700;
+}
+.build-card-title {
+  margin: 0;
+  color: var(--mip-ink);
+  font-size: var(--mip-text-base);
+  font-weight: 800;
+  text-decoration: none;
+}
+.build-card-reason {
+  margin: 0;
+  color: var(--mip-muted);
+  font-size: var(--mip-text-sm);
+  line-height: 1.4;
+}
+.admin-builds .admin-actions { flex-wrap: wrap; }
 .plaza-rules-mobile { display: none; }
 .plaza-notices { display: grid; gap: 8px; }
 .plaza-notices-mobile { display: none; }

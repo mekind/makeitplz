@@ -30,6 +30,6 @@ export function renderShareSvg(title: string, proposerName: string): string {
   ${titleMarkup}
   <text x="96" y="470" font-family="Pretendard, Apple SD Gothic Neo, sans-serif" font-size="28" fill="#17151F">제안 @${escapeXml(proposerName)}</text>
   <rect x="96" y="510" width="430" height="52" rx="26" fill="#C6F432"/>
-  <text x="124" y="544" font-family="JetBrains Mono, ui-monospace, monospace" font-size="22" font-weight="700" fill="#17151F">SUN 21:00 배포 예정</text>
+  <text x="124" y="544" font-family="JetBrains Mono, ui-monospace, monospace" font-size="22" font-weight="700" fill="#17151F">THU 21:00 공개 목표</text>
 </svg>`;
 }
