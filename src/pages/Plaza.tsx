@@ -5,7 +5,6 @@ import { roundTheme, roundThemeNextNote } from "@shared/themes";
 import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch, launchRoundNumber } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
-import { peekHomeCache, peekVoteCache, writeHomeCache, writeVoteCache } from "@/lib/pageCache";
 import { explainApiError } from "@/lib/errors";
 import { writeOwnerToken } from "@/lib/ownerToken";
 import { isAllZeroRound, leadingVoteIds, plazaBoardLists, splitPlazaCandidates } from "@/lib/plazaList";
@@ -57,8 +56,8 @@ function sortProposals(list: ProposalView[], sort: Sort): ProposalView[] {
 
 export function Plaza() {
   const toast = useToast();
-  const [home, setHome] = useState<HomeResponse | null>(() => peekHomeCache());
-  const [votes, setVotes] = useState<Set<string>>(() => new Set(peekVoteCache() ?? []));
+  const [home, setHome] = useState<HomeResponse | null>(null);
+  const [votes, setVotes] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("votes");
@@ -74,37 +73,17 @@ export function Plaza() {
   const [pendingShareNotice, setPendingShareNotice] = useState(false);
   const [submittedProposalId, setSubmittedProposalId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const loadSeq = useRef(0);
   const highlight = new URLSearchParams(window.location.search).get("highlight");
 
-  function rememberHome(next: HomeResponse | null): void {
-    if (next) writeHomeCache(next);
-    setHome(next);
-  }
-
-  function rememberVotes(next: Set<string>): void {
-    writeVoteCache([...next]);
-    setVotes(next);
-  }
-
   async function load(): Promise<void> {
-    const seq = ++loadSeq.current;
+    const nextHome = await api<HomeResponse>("/api/home");
+    setHome(nextHome);
+    setError("");
     try {
-      const nextHome = await api<HomeResponse>("/api/home");
-      if (seq !== loadSeq.current) return;
-      rememberHome(nextHome);
-      setError("");
-      try {
-        const me = await api<{ votes: string[] }>("/api/me");
-        if (seq !== loadSeq.current) return;
-        rememberVotes(new Set(me.votes));
-      } catch {
-        if (seq !== loadSeq.current) return;
-        rememberVotes(new Set());
-      }
-    } catch (reason) {
-      if (seq !== loadSeq.current) return;
-      throw reason;
+      const me = await api<{ votes: string[] }>("/api/me");
+      setVotes(new Set(me.votes));
+    } catch {
+      setVotes(new Set());
     }
   }
 
@@ -183,17 +162,14 @@ export function Plaza() {
       } else if (created.proposal) {
         setPendingShareNotice(false);
         if (!created.queued) {
-          // Drop an older in-flight refresh so it cannot undo this submit.
-          loadSeq.current += 1;
-          setHome((current) => {
-            if (!current) return current;
-            const next = {
-              ...current,
-              proposals: [created.proposal!, ...current.proposals.filter((item) => item.id !== created.proposal!.id)],
-            };
-            writeHomeCache(next);
-            return next;
-          });
+          setHome((current) =>
+            current
+              ? {
+                  ...current,
+                  proposals: [created.proposal!, ...current.proposals.filter((item) => item.id !== created.proposal!.id)],
+                }
+              : current,
+          );
         }
         const base = created.queued ? "다음 회차 광장에 올려 둘게요." : approvalCopy;
         const url = `${window.location.origin}/p/${created.proposal.id}`;
@@ -221,54 +197,36 @@ export function Plaza() {
     if (!home || !home.week.voteOpen || proposal.status !== "voting") return;
     const was = votes.has(proposal.id);
     const delta = was ? -1 : 1;
-    const previousVotes = new Set(votes);
-    const previousHome = home;
     setVotes((current) => {
       const next = new Set(current);
       if (was) next.delete(proposal.id);
       else next.add(proposal.id);
-      writeVoteCache([...next]);
       return next;
     });
-    setHome((current) => {
-      if (!current) return current;
-      const next = {
-        ...current,
-        proposals: current.proposals.map((item) =>
-          item.id === proposal.id ? { ...item, voteCount: Math.max(0, item.voteCount + delta) } : item,
-        ),
-      };
-      writeHomeCache(next);
-      return next;
-    });
-    let confirmed = false;
+    setHome((current) =>
+      current
+        ? {
+            ...current,
+            proposals: current.proposals.map((item) =>
+              item.id === proposal.id ? { ...item, voteCount: Math.max(0, item.voteCount + delta) } : item,
+            ),
+          }
+        : current,
+    );
     try {
       const turnstileToken = await getTurnstileToken(home.turnstileSiteKey);
       const result = await api<{ voted: boolean; voteCount: number }>(`/api/proposals/${proposal.id}/vote`, {
         method: "POST",
         body: JSON.stringify({ turnstileToken }),
       });
-      confirmed = true;
-      // Invalidate refreshes that started before this vote landed.
-      loadSeq.current += 1;
-      const seq = loadSeq.current;
       setVotes((current) => {
         const next = new Set(current);
         if (result.voted) next.add(proposal.id);
         else next.delete(proposal.id);
-        writeVoteCache([...next]);
         return next;
       });
       const nextHome = await api<HomeResponse>("/api/home");
-      if (seq !== loadSeq.current) return;
-      rememberHome(nextHome);
-      try {
-        const me = await api<{ votes: string[] }>("/api/me");
-        if (seq !== loadSeq.current) return;
-        rememberVotes(new Set(me.votes));
-      } catch {
-        // Keep the confirmed vote membership if identity refresh fails.
-      }
+      setHome(nextHome);
       if (result.voted) {
         const ranked = sortProposals(nextHome.proposals, "votes");
         const rank = ranked.findIndex((item) => item.id === proposal.id) + 1;
@@ -276,10 +234,6 @@ export function Plaza() {
         if (rank > 0) toast(`지금 ${rank}위 · ${voteCount}표`);
       }
     } catch (reason) {
-      if (!confirmed) {
-        rememberVotes(previousVotes);
-        rememberHome(previousHome);
-      }
       toast(explainApiError(reason, "투표하지 못했어요."));
       await load();
     }
