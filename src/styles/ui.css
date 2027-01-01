@@ -261,7 +261,7 @@
   border-radius: 7px;
   font-size: var(--mip-text-sm);
   font-weight: 600;
-  color: var(--mip-muted);
+  color: var(--mip-ink-2);
   min-height: 32px;
 }
 .ui-segment.is-on {

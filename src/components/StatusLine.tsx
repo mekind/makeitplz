@@ -1,4 +1,4 @@
-import { calendarDDay } from "@shared/week";
+import { calendarDDay, closeWeekdayKo, formatCloseClock } from "@shared/week";
 import type { PlazaBuildPhase, WeekView } from "@shared/types";
 import { useEffect, useState } from "react";
 
@@ -11,7 +11,7 @@ function phaseLabel(phase: PlazaBuildPhase): { text: string; live: boolean } {
     case "pending_leader":
       return { text: "투표 마감, 1등 반영 전", live: false };
     case "winner":
-      return { text: "1등 확정, 일요일 배포", live: false };
+      return { text: "1등 확정, 목요일 공개 목표", live: false };
     case "shipped":
       return { text: "1등 배포 완료", live: false };
     case "no_winner":
@@ -28,7 +28,7 @@ export function StatusLine({ week, buildPhase }: { week: WeekView; buildPhase: P
   }, []);
 
   const phase = phaseLabel(buildPhase);
-  const dDay = Math.max(0, calendarDDay(week.shipsAt, new Date(now)));
+  const voteDDay = Math.max(0, calendarDDay(week.voteDeadlineAt, new Date(now)));
 
   return (
     <div className="status-line" role="status">
@@ -36,13 +36,13 @@ export function StatusLine({ week, buildPhase }: { week: WeekView; buildPhase: P
       <span className="status-sep" aria-hidden="true">
         ·
       </span>
-      <span>금요일 23:59 마감</span>
-      <span className="status-sep" aria-hidden="true">
-        ·
-      </span>
-      <span>
-        일요일 21:00 배포 <span className="status-dday">D-{dDay}</span>
-      </span>
+      {week.voteOpen ? (
+        <span>
+          {closeWeekdayKo()}요일 {formatCloseClock()} 마감 <span className="status-dday">D-{voteDDay}</span>
+        </span>
+      ) : (
+        <span>다음 주 광장으로 넘어가기 전</span>
+      )}
     </div>
   );
 }

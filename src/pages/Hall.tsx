@@ -31,7 +31,7 @@ export function Hall() {
       <div className="stack">
         <PageHeader
           title="명예의 전당"
-          lede="매주 일요일에 실제로 올라간 기능이에요. 0주차는 운영자가 넣은 런칭용 시드입니다."
+          lede="목요일 공개를 목표로 실제로 올라간 기능이에요. 0주차는 운영자가 넣은 런칭용 시드입니다."
         />
         {error ? (
           <ErrorState

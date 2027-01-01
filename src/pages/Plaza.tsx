@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { OPERATOR_LABEL, PLAZA_LEDE } from "@shared/copy";
-import { formatKstShort } from "@shared/week";
+import { formatCloseClock, formatKstShort, formatShipClock } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
@@ -8,6 +8,7 @@ import { leadingVoteIds, splitPlazaCandidates } from "@/lib/plazaList";
 import { useToast } from "@/lib/toast";
 import { getTurnstileToken } from "@/lib/turnstile";
 import { RulesBanner } from "@/components/RulesBanner";
+import { BuildCard } from "@/components/BuildCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatusLine } from "@/components/StatusLine";
 import {
@@ -38,7 +39,7 @@ type Sort = "votes" | "new";
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "전체" },
   { id: "voting", label: "투표 중" },
-  { id: "winner", label: "이번 주 1등" },
+  { id: "winner", label: "이번 회차 1등" },
   { id: "shipped", label: "배포 완료" },
   { id: "impossible", label: "구현 불가" },
 ];
@@ -90,7 +91,7 @@ export function Plaza() {
 
   useEffect(() => {
     if (!home) return;
-    const delay = Date.parse(home.week.shipsAt) - Date.now();
+    const delay = Date.parse(home.week.switchesAt) - Date.now();
     if (delay < 0 || delay > 12 * 60 * 60 * 1000) return;
     const id = window.setTimeout(() => void load(), delay + 800);
     return () => window.clearTimeout(id);
@@ -259,8 +260,7 @@ export function Plaza() {
   const leaders = sort === "votes" ? leadingVoteIds(votingOpen) : new Set<string>();
   const leadTied = leaders.size > 1;
   const showLead = (filter === "all" || filter === "voting") && sort === "votes";
-  const scheduleNow =
-    data.buildPhase === "voting" ? "week" : data.buildPhase === "shipped" ? "ship" : data.week.voteOpen ? "week" : "deadline";
+  const scheduleNow = data.week.voteOpen ? "week" : data.buildPhase === "shipped" ? "ship" : "deadline";
 
   function freezeNotes() {
     return (
@@ -269,7 +269,7 @@ export function Plaza() {
           <p className="note plaza-notice">지금은 제안과 투표를 잠시 멈춰 두었어요.</p>
         ) : null}
         {!data.week.voteOpen && !data.settings.writesFrozen ? (
-          <p className="note plaza-notice">투표는 마감됐어요. 지금 남기면 다음 주 광장에 올라가요.</p>
+          <p className="note plaza-notice">이번 회차 투표는 마감됐어요. 지금 남기면 다음 회차 광장에 올라가요.</p>
         ) : null}
       </>
     );
@@ -296,7 +296,7 @@ export function Plaza() {
         onChange={(event) => setTitle(event.target.value)}
         maxLength={40}
         required
-        placeholder="이번 주에 뭐가 있으면 좋겠어요?"
+        placeholder="이번 회차에 뭐가 있으면 좋겠어요?"
         disabled={home.settings.writesFrozen || pending}
       />
       {formExtra ? (
@@ -336,12 +336,12 @@ export function Plaza() {
   );
 
   const entryCopy = !home.week.voteOpen && !home.settings.writesFrozen
-    ? "투표는 마감됐어요. 남기면 다음 주 광장에 올라가요."
-    : "이번 주에 뭐가 있으면 좋겠어요?";
+    ? "투표는 마감됐어요. 남기면 다음 회차 광장에 올라가요."
+    : "이번 회차에 뭐가 있으면 좋겠어요?";
   const entryCta = home.settings.writesFrozen
     ? "안내 보기"
     : !home.week.voteOpen
-      ? "다음 주에 남기기"
+      ? "다음 회차에 남기기"
       : "제안하기";
 
   return (
@@ -349,15 +349,11 @@ export function Plaza() {
       <section className="plaza-hero">
         <StatusLine week={home.week} buildPhase={home.buildPhase} />
         <h1 className="hero-title">
-          말만 해요.
-          <br className="m-only" /> <em>일요일에 만들어요.</em>
+          이 사이트, <em>다음엔 뭘 붙일까요?</em>
         </h1>
         <p className="ui-lede">{PLAZA_LEDE}</p>
-      </section>
-
-      <div className="plaza-rules-mobile">
         <RulesBanner />
-      </div>
+      </section>
 
       {(home.settings.writesFrozen || (!home.week.voteOpen && !home.settings.writesFrozen)) && (
         <div className="plaza-notices plaza-notices-mobile" aria-live="polite">
@@ -367,7 +363,11 @@ export function Plaza() {
 
       {pendingShareNotice ? <div className="plaza-notices plaza-notices-mobile">{pendingBlock()}</div> : null}
 
-      <Board aria-label="이번 주 후보" id="candidates">
+      {(home.previousBuilds ?? (home.previousBuild ? [home.previousBuild] : [])).map((build) => (
+        <BuildCard key={build.weekId} build={build} currentWeekId={home.week.id} />
+      ))}
+
+      <Board aria-label="이번 회차 후보" id="candidates">
         <div className="propose-mobile-slot">
           {mobileFormOpen ? (
             <form className="propose-mobile" onSubmit={(event) => void onSubmit(event)}>
@@ -387,7 +387,7 @@ export function Plaza() {
 
         <BoardHead>
           <h2>
-            이번 주 후보<span className="count">{active.length}</span>
+            이번 회차 후보<span className="count">{active.length}</span>
           </h2>
           <Segmented label="정렬">
             <Segment active={sort === "votes"} onClick={() => setSort("votes")}>
@@ -470,7 +470,7 @@ export function Plaza() {
                 <IconChevronDown />
               </summary>
               <div className="board-rows">
-                {excluded.length === 0 ? <p className="muted" style={{ padding: "14px 16px" }}>이번 주 제외된 제안은 없어요.</p> : null}
+                {excluded.length === 0 ? <p className="muted" style={{ padding: "14px 16px" }}>이번 회차 제외된 제안은 없어요.</p> : null}
                 {excluded.map((proposal) => (
                   <article key={proposal.id} id={`proposal-${proposal.id}`} className={highlight === proposal.id ? "ui-row is-highlight" : "ui-row"}>
                     <div className="ui-rank" aria-hidden="true">
@@ -515,24 +515,26 @@ export function Plaza() {
         </Panel>
 
         <Panel className="schedule">
-          <h3>이번 주 일정</h3>
+          <h3>이번 회차 일정</h3>
           <ol>
             <li className={scheduleNow === "week" ? "is-now" : undefined}>
-              <b>월–금</b>
-              <span>제안하고 투표하기</span>
+              <b>토–금</b>
+              <span>제안·투표</span>
             </li>
             <li className={scheduleNow === "deadline" ? "is-now" : undefined}>
-              <b>금 23:59</b>
-              <span>투표 마감</span>
+              <b>금 {formatCloseClock()}</b>
+              <span>마감, 다음 회차 시작</span>
             </li>
             <li className={scheduleNow === "ship" ? "is-now" : undefined}>
-              <b>일 21:00</b>
-              <span>1등 기능 배포</span>
+              <b>다음 주 목 {formatShipClock()}</b>
+              <span>배포 목표</span>
+            </li>
+            <li>
+              <b>그 주 금 {formatCloseClock()}</b>
+              <span>최종 기한</span>
             </li>
           </ol>
         </Panel>
-
-        <RulesBanner />
       </aside>
     </div>
   );

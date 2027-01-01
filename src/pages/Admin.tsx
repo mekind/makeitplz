@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   IMPOSSIBLE_REASONS,
   STATUS_LABEL,
+  type AdminBuildItem,
   type GuestbookStatus,
   type ImpossibleReasonId,
   type PendingTie,
@@ -9,7 +10,7 @@ import {
   type ProposalStatus,
   type PublicSettings,
 } from "@shared/types";
-import { formatKst } from "@shared/week";
+import { formatKst, formatKstMdDowTime } from "@shared/week";
 import { ReferralStats } from "@/components/ReferralStats";
 import { ApiError, api, writeAdminToken } from "@/lib/api";
 import { useToast } from "@/lib/toast";
@@ -35,6 +36,7 @@ interface Overview {
   devBypass: boolean;
   settings: PublicSettings;
   pendingTies: PendingTie[];
+  builds?: AdminBuildItem[];
   proposals: ProposalAdmin[];
   guestbook: GuestbookRow[];
   audit: AuditRow[];
@@ -56,6 +58,7 @@ export function Admin() {
   const [comment, setComment] = useState("");
   const [target, setTarget] = useState<string | null>(null);
   const [token, setToken] = useState("");
+  const [featureIds, setFeatureIds] = useState<Record<string, string>>({});
 
   /**
    * /admin 열릴 때마다 rollover를 먼저 돌립니다.
@@ -160,7 +163,7 @@ export function Admin() {
         <section className="stack tie-queue" aria-label="동점 대기">
           <h2>동점 대기</h2>
           <p className="admin-banner tie-banner">
-            투표 마감 후 최다 득표가 동점이에요. 아래 후보 중 하나만 고르면 그 주가 확정되고 차순위가 이월됩니다.
+            투표 마감 후 최다 득표가 동점이에요. 아래 후보 중 하나만 고르면 그 회차가 확정되고 차순위가 이월됩니다.
           </p>
           {(data.pendingTies ?? []).map((tie) => (
             <article key={tie.weekId} className="tie-week">
@@ -198,6 +201,90 @@ export function Admin() {
         </section>
       ) : null}
 
+      <section className="stack admin-builds" aria-label="제작 중인 1등">
+        <h2>제작 중인 1등</h2>
+        {(data.builds ?? []).length === 0 ? <p className="muted">지금 제작 중인 1등이 없어요.</p> : null}
+        {(data.builds ?? []).map((build) => (
+          <article key={build.weekId} className="proposal admin-card">
+            <div className="proposal-main">
+              <div className="proposal-top">
+                <h3>{build.title ?? "1등 미정"}</h3>
+                <span className={`badge ${build.overdue ? "impossible" : "winner"}`}>
+                  {build.overdue
+                    ? "마감 지남"
+                    : build.fallback === "choosing"
+                      ? "다음 순위 선택 중"
+                      : build.phase === "tie"
+                        ? "동점 대기"
+                        : build.phase === "pending_leader"
+                          ? "1등 반영 전"
+                          : "제작 중"}
+                </span>
+              </div>
+              <p className="meta">
+                {build.weekLabel} · 목표 {formatKstMdDowTime(build.shipsAt)} · 마감 {formatKstMdDowTime(build.shipDeadlineAt)}
+              </p>
+              {build.excludedWinner ? (
+                <p className="note">
+                  제외: {build.excludedWinner.title}
+                  {build.excludedWinner.reasonLabel ? ` · ${build.excludedWinner.reasonLabel}` : ""}
+                  {build.excludedWinner.comment ? ` · ${build.excludedWinner.comment}` : ""}
+                </p>
+              ) : null}
+              {build.proposalId ? (
+                <form
+                  className="impossible-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void run(`/api/admin/proposals/${build.proposalId}/ship`, {
+                      featureId: featureIds[build.weekId] ?? "",
+                    });
+                  }}
+                >
+                  <input
+                    value={featureIds[build.weekId] ?? ""}
+                    onChange={(event) => setFeatureIds((current) => ({ ...current, [build.weekId]: event.target.value }))}
+                    placeholder="feature id"
+                    maxLength={64}
+                  />
+                  <button className="btn btn-primary" type="submit">
+                    배포 완료
+                  </button>
+                </form>
+              ) : null}
+              {build.phase !== "tie" ? (
+                <details>
+                  <summary>차순위 후보</summary>
+                  <div className="admin-actions">
+                    {build.candidates
+                      .filter((candidate) => candidate.status === "voting")
+                      .map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          className="btn btn-ghost"
+                          onClick={() => {
+                            if (
+                              !window.confirm(
+                                `${candidate.title}을(를) 1등으로 올릴까요? 다음 주 이월 복사본이 투표 중이면 표는 남기고 이번 투표에서 뺍니다.`,
+                              )
+                            ) {
+                              return;
+                            }
+                            void run(`/api/admin/proposals/${candidate.id}/winner`);
+                          }}
+                        >
+                          {candidate.title} · {candidate.voteCount}표 · 1등
+                        </button>
+                      ))}
+                  </div>
+                </details>
+              ) : null}
+            </div>
+          </article>
+        ))}
+      </section>
+
       <section className="admin-switches">
         <button type="button" className={data.settings.writesFrozen ? "switch-row on" : "switch-row"} onClick={() => void run("/api/admin/settings", { writesFrozen: !data.settings.writesFrozen })}>
           <span>
@@ -233,7 +320,7 @@ export function Admin() {
                 <span className="badge pending">제안 · 승인 대기</span>
               </div>
               <p className="meta">
-                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 주차 {proposal.weekId}
+                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 회차 {proposal.weekId}
               </p>
               {proposal.detail ? <p className="detail">{proposal.detail}</p> : null}
               <div className="admin-actions">
@@ -289,13 +376,13 @@ export function Admin() {
                 <span className={`badge ${proposal.status}`}>{STATUS_LABEL[proposal.status]}</span>
               </div>
               <p className="meta">
-                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 주차 {proposal.weekId} · <span className="mono">{proposal.voteCount}</span>표 · 신고 {proposal.reportCount}
+                @{proposal.proposerName} · {formatKst(proposal.createdAt)} · 회차 {proposal.weekId} · <span className="mono">{proposal.voteCount}</span>표 · 신고 {proposal.reportCount}
               </p>
               {proposal.impossibleComment ? <p className="note">{proposal.impossibleComment}</p> : null}
               <div className="admin-actions">
                 {pendingTieWeekIds.has(proposal.weekId) ? null : (
                   <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/winner`)}>
-                    이번 주 1등
+                    이번 회차 1등
                   </button>
                 )}
                 <button type="button" className="btn btn-ghost" onClick={() => void run(`/api/admin/proposals/${proposal.id}/ship`, { featureId: proposal.featureId ?? "" })}>
