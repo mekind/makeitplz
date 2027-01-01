@@ -1,11 +1,15 @@
-import { eq } from "drizzle-orm";
-import { FEATURE_API_IDS, featureOffKey, LLM_MONTHLY_BUDGET_KEY, LLM_OFF_KEY } from "../../shared/featureKit";
+import { eq, like } from "drizzle-orm";
+import {
+  FEATURE_OFF_PREFIX,
+  featureOffKey,
+  LLM_MONTHLY_BUDGET_KEY,
+  LLM_OFF_KEY,
+} from "../../shared/featureKit";
 import { getDb } from "../db/client";
-import { settings } from "../db/schema";
+import { adminAudit, settings } from "../db/schema";
 import type { MakeItPlzEnv } from "../env";
 import { HttpError } from "../http";
 
-/** Per-request cache for settings reads (kill switch, LLM flags). */
 export type SettingsCache = Map<string, string | null>;
 
 export function createSettingsCache(): SettingsCache {
@@ -46,16 +50,27 @@ export async function assertFeatureEnabled(
 
 export async function listFeatureOffIds(env: MakeItPlzEnv, cache?: SettingsCache): Promise<string[]> {
   const local = cache ?? createSettingsCache();
+  const db = getDb(env.DB);
+  const rows = await db.select().from(settings).where(like(settings.key, `${FEATURE_OFF_PREFIX}%`));
   const off: string[] = [];
-  for (const id of FEATURE_API_IDS) {
-    const value = await readSettingCached(env, local, featureOffKey(id));
-    if (value === "1") off.push(id);
+  for (const row of rows) {
+    local.set(row.key, row.value);
+    if (row.value === "1" && row.key.startsWith(FEATURE_OFF_PREFIX)) {
+      off.push(row.key.slice(FEATURE_OFF_PREFIX.length));
+    }
   }
   return off;
 }
 
 export async function setFeatureOff(env: MakeItPlzEnv, featureId: string, off: boolean): Promise<void> {
   await writeSetting(env, featureOffKey(featureId), off ? "1" : "0");
+  const db = getDb(env.DB);
+  await db.insert(adminAudit).values({
+    action: "feature_off",
+    targetId: featureId,
+    detail: off ? "off" : "on",
+    createdAt: new Date().toISOString(),
+  });
 }
 
 export async function readLlmMonthlyBudget(env: MakeItPlzEnv, cache: SettingsCache): Promise<number> {

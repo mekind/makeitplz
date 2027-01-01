@@ -29,27 +29,42 @@ export function Gallery() {
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>("all");
   const [offIds, setOffIds] = useState<string[]>([]);
+  const [statusState, setStatusState] = useState<"loading" | "ok" | "error">("loading");
 
   useEffect(() => {
     void api<{ off: string[] }>("/api/f/status")
-      .then((data) => setOffIds(Array.isArray(data.off) ? data.off : []))
-      .catch(() => setOffIds([]));
+      .then((data) => {
+        setOffIds(Array.isArray(data.off) ? data.off : []);
+        setStatusState("ok");
+      })
+      .catch(() => {
+        setOffIds([]);
+        setStatusState("error");
+      });
   }, []);
 
-  const activeFeatures = useMemo(() => featuresNotOff(offIds), [offIds]);
+  const statusReady = statusState === "ok";
+  const activeFeatures = useMemo(
+    () => (statusReady ? featuresNotOff(offIds) : []),
+    [offIds, statusReady],
+  );
   const selected =
-    (featureById(featureId) && !offIds.includes(featureId ?? "") ? featureById(featureId) : undefined) ??
-    (featureId ? undefined : activeFeatures.find((feature) => filter === "all" || feature.category === filter));
+    statusReady && featureById(featureId) && !offIds.includes(featureId ?? "")
+      ? featureById(featureId)
+      : featureId
+        ? undefined
+        : activeFeatures.find((feature) => filter === "all" || feature.category === filter);
   const visible = useMemo(
     () => activeFeatures.filter((feature) => filter === "all" || feature.category === filter),
     [activeFeatures, filter],
   );
 
   useEffect(() => {
-    if (featureId && offIds.includes(featureId)) {
+    if (!statusReady) return;
+    if (featureId && (offIds.includes(featureId) || !featureById(featureId))) {
       navigate("/gallery", { replace: true });
     }
-  }, [featureId, offIds, navigate]);
+  }, [featureId, offIds, navigate, statusReady]);
 
   useEffect(() => {
     if (!featureId || window.innerWidth >= 960) return;
@@ -99,7 +114,15 @@ export function Gallery() {
           ))}
         </div>
         <div id="runner" className="runner">
-          {selected ? <FeatureRunner key={selected.id} feature={selected} /> : <EmptyState>카드를 고르면 여기서 실행돼요.</EmptyState>}
+          {statusState === "loading" ? (
+            <EmptyState>기능 상태를 확인하는 중…</EmptyState>
+          ) : statusState === "error" ? (
+            <EmptyState>기능 상태를 확인하지 못해 잠시 숨겼어요.</EmptyState>
+          ) : selected ? (
+            <FeatureRunner key={selected.id} feature={selected} />
+          ) : (
+            <EmptyState>카드를 고르면 여기서 실행돼요.</EmptyState>
+          )}
         </div>
       </div>
     </div>

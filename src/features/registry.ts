@@ -29,7 +29,7 @@ export interface FeatureModule {
  * 이 배열에만 등록합니다. UI는 `@/ui` + `DESIGN.md` 토큰을 따릅니다.
  * 코어 라우트는 lazy import 라서, 기능 하나가 깨져도 FeatureErrorBoundary 안에서만 멈춥니다.
  * ?safe=1 은 픽셀 펫·별가루·미드나잇 실험을 끕니다.
- * 서버 API가 필요하면 `shared/featureKit.ts`의 FEATURE_API_IDS에도 id를 추가합니다.
+ * 킬 스위치는 `FEATURE_SWITCH_IDS`, Round 2+ KV는 `worker/features/manifest.ts`에 키·연산을 선언합니다.
  */
 export const features: FeatureModule[] = [
   {

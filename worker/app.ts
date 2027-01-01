@@ -43,8 +43,9 @@ import { escapeXml, renderShareSvg } from "./og";
 import { getDb } from "./db/client";
 import { eq } from "drizzle-orm";
 import { adminAudit, proposals } from "./db/schema";
-import { isAllowedFeatureId } from "../shared/featureKit";
+import { GUESTBOOK_FEATURE_ID, isSwitchFeatureId } from "../shared/featureKit";
 import featureRoutes, { listFeatureOffIds, setFeatureOff } from "./features";
+import { assertFeatureEnabled, createSettingsCache } from "./features/settings";
 
 async function auditRollover(env: { DB: D1Database }): Promise<void> {
   await getDb(env.DB).insert(adminAudit).values({
@@ -136,6 +137,15 @@ app.get("/api/me", async (c) => {
 });
 
 app.get("/api/hall", async (c) => cachedRead(c, async () => ({ entries: await listHall(c.env) })));
+
+app.use("/api/guestbook", async (c, next) => {
+  await assertFeatureEnabled(c.env, createSettingsCache(), GUESTBOOK_FEATURE_ID);
+  await next();
+});
+app.use("/api/guestbook/*", async (c, next) => {
+  await assertFeatureEnabled(c.env, createSettingsCache(), GUESTBOOK_FEATURE_ID);
+  await next();
+});
 
 app.get("/api/guestbook", async (c) => cachedRead(c, async () => ({ entries: await listGuestbook(c.env, false) })));
 
@@ -327,7 +337,7 @@ app.post("/api/admin/settings", async (c) => {
 /** Kill switch for a weekly feature (`feature_off:<id>`). */
 app.post("/api/admin/features/:id", async (c) => {
   const id = c.req.param("id");
-  if (!isAllowedFeatureId(id)) throw new HttpError(404, "없는 기능이에요.", "not_found");
+  if (!isSwitchFeatureId(id)) throw new HttpError(404, "없는 기능이에요.", "not_found");
   const body = await readJson(c);
   if (typeof body.off !== "boolean") throw new HttpError(400, "on/off 여부를 알려 주세요.", "invalid");
   await setFeatureOff(c.env, id, body.off);

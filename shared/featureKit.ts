@@ -1,7 +1,6 @@
 /**
  * Weekly feature kit — shared ids and caps.
- * Client registry and worker allowlist both use FEATURE_API_IDS.
- * `_template` is API-allowed for the copy-paste example but not registered in the gallery.
+ * Server KV allowlists live in `worker/features/manifest.ts`.
  */
 
 export const FEATURE_KV_VALUE_MAX_BYTES = 2048;
@@ -13,29 +12,30 @@ export const FEATURE_RATE_LIMITS = {
   perDay: 200,
 } as const;
 
-/** LLM daily call cap when a monthly budget is enabled. */
-export const LLM_DAILY_CALL_CAP = 20;
+/** Global write cap across all features, per IP hash, per KST day. */
+export const FEATURE_GLOBAL_WRITE_DAILY_CAP = 400;
 
-/** Settings keys. */
+/** LLM daily call caps. Global covers every feature and actor. */
+export const LLM_DAILY_CALL_CAP = 20;
+export const LLM_ACTOR_DAILY_CALL_CAP = 10;
+
 export const FEATURE_OFF_PREFIX = "feature_off:";
 export const LLM_MONTHLY_BUDGET_KEY = "llm_monthly_budget";
 export const LLM_OFF_KEY = "llm_off";
+export const GUESTBOOK_FEATURE_ID = "w00-guestbook";
 
-/**
- * Feature ids allowed to call `/api/f/:feature/*`.
- * Add new weekly feature ids here when they need server helpers.
- */
-export const FEATURE_API_IDS = [
+/** Gallery / admin kill-switch ids. Round 1 features must be listed here. */
+export const FEATURE_SWITCH_IDS = [
   "_template",
   "w00-pomodoro",
   "w00-pixel-pet",
   "w00-guestbook",
 ] as const;
 
-export type FeatureApiId = (typeof FEATURE_API_IDS)[number];
+export type FeatureSwitchId = (typeof FEATURE_SWITCH_IDS)[number];
 
-export function isAllowedFeatureId(id: string): id is FeatureApiId {
-  return (FEATURE_API_IDS as readonly string[]).includes(id);
+export function isSwitchFeatureId(id: string): id is FeatureSwitchId {
+  return (FEATURE_SWITCH_IDS as readonly string[]).includes(id);
 }
 
 export function featureOffKey(featureId: string): string {
@@ -44,7 +44,6 @@ export function featureOffKey(featureId: string): string {
 
 export type FeatureRound = 1 | 2 | 3 | 4;
 
-/** Client helper: drop features whose ids appear in `/api/f/status`.off */
 export function filterOffFeatures<T extends { id: string }>(items: readonly T[], offIds: readonly string[]): T[] {
   if (offIds.length === 0) return [...items];
   const blocked = new Set(offIds);

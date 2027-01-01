@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
+import { getTurnstileToken } from "@/lib/turnstile";
 import { Button, FeatureShell } from "@/ui";
 
 /**
@@ -8,8 +9,9 @@ import { Button, FeatureShell } from "@/ui";
  * 복사 절차
  * 1) 이 폴더를 `src/features/wNN-이름/` 으로 복사
  * 2) `registry.ts`에 모듈 등록 (`round` 기입)
- * 3) 서버 KV/프록시가 필요하면 `shared/featureKit.ts` FEATURE_API_IDS에 id 추가
- * 4) 하드코딩 색(#hex) 대신 `@/ui`와 CSS 변수(--mip-*)만 사용
+ * 3) `shared/featureKit.ts`의 FEATURE_SWITCH_IDS에 id 추가 (킬 스위치)
+ * 4) Round 2+: `worker/features/manifest.ts`에 키와 연산(get / increment +1 / set+검증기) 선언
+ * 5) 하드코딩 색(#hex) 대신 `@/ui`와 CSS 변수(--mip-*)만 사용
  *
  * 회차별 허용 (docs/FEATURE-KIT.md)
  * [ ] Round 1 — 브라우저만 (localStorage). 서버 호출 없음
@@ -29,12 +31,17 @@ export default function FeatureTemplate() {
   const [count, setCount] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [siteKey, setSiteKey] = useState<string | null>(null);
 
   useEffect(() => {
-    void api<{ value: string | null }>(`/api/f/${FEATURE_ID}/kv/${COUNTER_KEY}`)
-      .then((data) => {
+    void Promise.all([
+      api<{ value: string | null }>(`/api/f/${FEATURE_ID}/kv/${COUNTER_KEY}`),
+      api<{ turnstileSiteKey: string | null }>("/api/home"),
+    ])
+      .then(([data, home]) => {
         const n = data.value == null ? 0 : Number(data.value);
         setCount(Number.isFinite(n) ? n : 0);
+        setSiteKey(home.turnstileSiteKey);
       })
       .catch((reason: unknown) => {
         setError(reason instanceof ApiError ? reason.message : "카운터를 불러오지 못했어요.");
@@ -45,9 +52,10 @@ export default function FeatureTemplate() {
     setPending(true);
     setError("");
     try {
+      const turnstileToken = await getTurnstileToken(siteKey);
       const data = await api<{ value: number }>(`/api/f/${FEATURE_ID}/kv/${COUNTER_KEY}/increment`, {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify({ turnstileToken }),
       });
       setCount(data.value);
     } catch (reason) {
@@ -68,6 +76,7 @@ export default function FeatureTemplate() {
       <Button variant="primary" type="button" disabled={pending} onClick={() => void bump()}>
         +1 (feature_kv increment)
       </Button>
+      {siteKey ? <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p> : null}
     </FeatureShell>
   );
 }
