@@ -1,8 +1,22 @@
-import { useEffect } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigationType } from "react-router-dom";
 import { CONTACT, FOOTER_PRIVACY, SITE_HEADLINE } from "@shared/copy";
 import { trackReferralVisit } from "@/lib/referral";
-import { requestRunnerScroll } from "@/lib/runnerScroll";
+import {
+  carryScrollPosition,
+  hasClientNavigationStarted,
+  recordSettledScroll,
+  installScrollRecorder,
+  isModifiedNavigationClick,
+  markClientNavigation,
+  markRouteScrollHandled,
+  pauseScrollRecording,
+  requestRunnerScroll,
+  restoreScrollWhenReady,
+  resumeScrollRecording,
+  routeChangeScrollAction,
+  setActiveScrollKey,
+} from "@/lib/runnerScroll";
 import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
 import { LabSwitch } from "./LabSwitch";
@@ -19,9 +33,12 @@ const TITLES: Record<string, string> = {
 };
 
 export function Layout() {
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const previousLocation = useRef<{ key: string; pathname: string; hash: string } | null>(null);
   const { safe } = useLab();
-  const section = TITLES[pathname] ?? (pathname.startsWith("/gallery") ? "박물관" : "MakeItPlz");
+  const section =
+    TITLES[location.pathname] ?? (location.pathname.startsWith("/gallery") ? "박물관" : "MakeItPlz");
   const repo = sourceUrl();
 
   useEffect(() => {
@@ -31,6 +48,76 @@ export function Layout() {
   useEffect(() => {
     trackReferralVisit();
   }, []);
+
+  useEffect(() => installScrollRecorder(), []);
+
+  useLayoutEffect(() => {
+    const previous = previousLocation.current;
+    // Raw hash entries reuse location.key "default", so a first skip-link move
+    // must count as client navigation even when the key does not change.
+    if (
+      previous &&
+      (previous.key !== location.key ||
+        previous.pathname !== location.pathname ||
+        previous.hash !== location.hash)
+    ) {
+      markClientNavigation();
+    }
+
+    pauseScrollRecording();
+    markRouteScrollHandled();
+    const action = routeChangeScrollAction({
+      navigationType,
+      pathname: location.pathname,
+      locationKey: location.key,
+      previousPathname: previous?.pathname ?? null,
+      previousLocationKey: previous?.key ?? null,
+      hash: location.hash,
+      previousHash: previous?.hash ?? null,
+      rawHistoryEntry: typeof window.history.state?.key !== "string",
+    });
+    previousLocation.current = { key: location.key, pathname: location.pathname, hash: location.hash };
+    setActiveScrollKey(location.key);
+
+    // Initial document load is POP; do not restore over a fresh load or StrictMode remount.
+    if (!hasClientNavigationStarted()) {
+      resumeScrollRecording();
+      return;
+    }
+
+    if (action.type === "reset-top") {
+      window.scrollTo(0, 0);
+      resumeScrollRecording();
+      return;
+    }
+    if (action.type === "pop-restore") {
+      // Apply before paint so Back does not flash the previous page's offset.
+      window.scrollTo(0, action.y);
+      const cancel = restoreScrollWhenReady(action.y, {
+        onDone: (restored) => resumeScrollRecording(restored ? undefined : { preserveSaved: true }),
+      });
+      return () => {
+        cancel();
+      };
+    }
+    const hashOnly = Boolean(previous && previous.pathname === location.pathname && previous.hash !== location.hash);
+    if (action.type === "preserve" && previous?.key && !hashOnly) {
+      // Same-section navigation can keep a non-zero Y without firing scroll.
+      // Hash moves change Y, so copying the previous offset would stale the new entry.
+      carryScrollPosition(previous.key, location.key);
+    }
+    resumeScrollRecording();
+    if (hashOnly) {
+      const key = location.key;
+      const frame = window.requestAnimationFrame(() => {
+        // After the anchor settles; skip if a later navigation already left this entry.
+        recordSettledScroll(key);
+      });
+      return () => {
+        window.cancelAnimationFrame(frame);
+      };
+    }
+  }, [location.key, location.pathname, location.hash, navigationType]);
 
   useEffect(() => {
     const onFocusIn = (event: FocusEvent) => {
@@ -85,7 +172,7 @@ export function Layout() {
             className="textish"
             onClick={() => {
               sessionStorage.removeItem("makeitplz.safe");
-              window.location.href = pathname;
+              window.location.href = location.pathname;
             }}
           >
             일반 모드
@@ -121,8 +208,8 @@ export function Layout() {
               <li>
                 <Link
                   to={CONTACT.guestbook.href}
-                  onClick={() => {
-                    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+                  onClick={(event) => {
+                    if (isModifiedNavigationClick(event)) return;
                     requestRunnerScroll();
                   }}
                 >

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { isGlobalPixelPetVisible } from "@shared/featureKit";
 import { api } from "@/lib/api";
+import { parseFeatureStatus } from "@/lib/featureStatus";
 import { useLab } from "@/lib/lab";
 
 export function PetSprite() {
@@ -36,11 +37,12 @@ export function PixelPet() {
 
   useEffect(() => {
     let cancelled = false;
-    void api<{ off: string[] }>("/api/f/status")
+    void api<unknown>("/api/f/status")
       .then((data) => {
         if (cancelled) return;
-        setOffIds(Array.isArray(data.off) ? data.off : []);
-        setStatusState("ok");
+        const parsed = parseFeatureStatus(data);
+        setOffIds(parsed.off);
+        setStatusState(parsed.ok ? "ok" : "error");
       })
       .catch(() => {
         if (cancelled) return;

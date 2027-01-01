@@ -12,3 +12,6 @@ dist
 .vite
 coverage
 .pnpm-store
+test-results
+playwright-report
+blob-report

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate, useNavigationType, useParams } from "react-router-dom";
 import { OPERATOR_EXAMPLE_LABEL, OPERATOR_LABEL } from "@shared/copy";
 import { CATEGORY_LABEL } from "@shared/types";
 import { formatKst } from "@shared/week";
@@ -7,7 +7,17 @@ import { FeatureErrorBoundary } from "@/features/FeatureErrorBoundary";
 import { featureById, featuresNotOff, type FeatureModule } from "@/features/registry";
 import { OperatorBadge } from "@/components/OperatorBadge";
 import { api } from "@/lib/api";
-import { RUNNER_SCROLL_EVENT, hasPendingRunnerScroll, takePendingRunnerScroll } from "@/lib/runnerScroll";
+import { parseFeatureStatus } from "@/lib/featureStatus";
+import {
+  RUNNER_SCROLL_EVENT,
+  bindPendingRunnerScroll,
+  canDocumentFeatureLandingScroll,
+  clearRunnerScrollRequestFor,
+  consumeDocumentFeatureLandingScroll,
+  hasPendingRunnerScrollFor,
+  peekUnboundRunnerScroll,
+  takePendingRunnerScroll,
+} from "@/lib/runnerScroll";
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
@@ -27,16 +37,19 @@ function weekMeta(week: number, category: FeatureModule["category"]): string {
 
 export function Gallery() {
   const { featureId } = useParams();
+  const location = useLocation();
+  const navigationType = useNavigationType();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>("all");
   const [offIds, setOffIds] = useState<string[]>([]);
   const [statusState, setStatusState] = useState<"loading" | "ok" | "error">("loading");
 
   useEffect(() => {
-    void api<{ off: string[] }>("/api/f/status")
+    void api<unknown>("/api/f/status")
       .then((data) => {
-        setOffIds(Array.isArray(data.off) ? data.off : []);
-        setStatusState("ok");
+        const parsed = parseFeatureStatus(data);
+        setOffIds(parsed.off);
+        setStatusState(parsed.ok ? "ok" : "error");
       })
       .catch(() => {
         setOffIds([]);
@@ -68,25 +81,48 @@ export function Gallery() {
   }, [featureId, offIds, navigate, statusReady]);
 
   const [runnerScrollTick, setRunnerScrollTick] = useState(0);
+  const didLandingScroll = useRef(false);
+  const mountedWithFeature = useRef(Boolean(featureId));
 
   useEffect(() => {
     const bump = () => setRunnerScrollTick((tick) => tick + 1);
     window.addEventListener(RUNNER_SCROLL_EVENT, bump);
-    // Pick up a footer click that fired before this page mounted.
-    if (hasPendingRunnerScroll()) bump();
-    return () => window.removeEventListener(RUNNER_SCROLL_EVENT, bump);
-  }, []);
+    // Bind before Layout's effect when child effects run first.
+    bindPendingRunnerScroll(location.pathname, location.key);
+    if (hasPendingRunnerScrollFor(location.key) || peekUnboundRunnerScroll()) bump();
+    return () => {
+      window.removeEventListener(RUNNER_SCROLL_EVENT, bump);
+      clearRunnerScrollRequestFor(location.key);
+    };
+  }, [location.key, location.pathname]);
 
   useEffect(() => {
     if (statusState === "loading") return;
-    const fromFooter = hasPendingRunnerScroll();
-    if (!fromFooter && !featureId) return;
+    bindPendingRunnerScroll(location.pathname, location.key);
+    // Back/Forward must never jump to #runner — Layout restores scroll instead.
+    // The only POP exception is a true document deep-link load.
+    const firstLoad =
+      navigationType === "POP" &&
+      mountedWithFeature.current &&
+      !didLandingScroll.current &&
+      canDocumentFeatureLandingScroll(true);
+    const fromFooter = navigationType !== "POP" && hasPendingRunnerScrollFor(location.key);
+    // Only a bound guestbook-link request or a true document deep-link load.
+    // Arriving via top-nav /gallery must never auto-scroll to #runner.
+    if (!fromFooter && !firstLoad) return;
     // Include ~900px widths where the guestbook form can sit below the fold
     // after an SPA navigation that keeps the previous scroll position.
     // Wait until status settles so the feature list has laid out above #runner.
-    if (!fromFooter && window.innerWidth >= 1280) return;
+    if (!fromFooter && window.innerWidth >= 1280) {
+      didLandingScroll.current = true;
+      consumeDocumentFeatureLandingScroll();
+      return;
+    }
+    const locationKey = location.key;
     const frame = window.requestAnimationFrame(() => {
-      takePendingRunnerScroll();
+      if (fromFooter && !takePendingRunnerScroll(locationKey)) return;
+      didLandingScroll.current = true;
+      if (firstLoad) consumeDocumentFeatureLandingScroll();
       const runner = document.getElementById("runner");
       if (!runner) return;
       const header = document.querySelector(".site-header");
@@ -95,7 +131,7 @@ export function Gallery() {
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [featureId, statusState, runnerScrollTick, visible.length]);
+  }, [statusState, runnerScrollTick, location.key, navigationType]);
 
   return (
     <div className="stack">
