@@ -11,6 +11,8 @@
 
 일정·운영 문구의 단일 소스는 `shared/week.ts`의 `SCHEDULE`과 `shared/copy.ts`의 `PLAZA_RULES`입니다. 이 README는 그 내용과 맞춰 두었습니다.
 
+프로젝트를 시작한 이유와 운영 방향, 결정 기록은 [프로젝트 이야기](docs/PROJECT-STORY.md)에 있어요.
+
 ## 운영 규칙
 
 투표 4회 시험 운영(1/2~1/29) · 목요일 배포 목표 · 큰 기능은 축소 구현
