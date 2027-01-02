@@ -137,4 +137,48 @@ describe("all-zero plaza expansion", () => {
     expect(board.boardPrimary).toHaveLength(10);
     expect(board.boardPrimary.map((item) => item.id).sort()).toEqual([...ids].sort());
   });
+
+  it("moves a newly voted example above featured seeds that still have fewer votes", () => {
+    const visible = [
+      proposal({
+        id: "seed-candidate-terminal",
+        title: "터미널",
+        voteCount: 0,
+        operatorMade: true,
+        createdAt: "2026-12-21T00:10:00.000Z",
+      }),
+      proposal({
+        id: "seed-candidate-lunch",
+        title: "점심",
+        voteCount: 0,
+        operatorMade: true,
+        createdAt: "2026-12-21T00:11:00.000Z",
+      }),
+      proposal({
+        id: "seed-candidate-converter",
+        title: "변환기",
+        voteCount: 0,
+        operatorMade: true,
+        createdAt: "2026-12-21T00:12:00.000Z",
+      }),
+      proposal({
+        id: "seed-candidate-salary",
+        title: "월급",
+        voteCount: 1,
+        operatorMade: true,
+        createdAt: "2026-12-21T00:13:00.000Z",
+      }),
+    ];
+    expect(isAllZeroRound(visible)).toBe(false);
+    expect([...leadingVoteIds(visible)]).toEqual(["seed-candidate-salary"]);
+    const { primary, moreSeeds } = splitPlazaCandidates(visible, "votes");
+    const board = plazaBoardLists(primary, moreSeeds, false, "votes");
+    expect(board.boardMoreSeeds).toEqual([]);
+    expect(board.boardPrimary.map((item) => item.id)).toEqual([
+      "seed-candidate-salary",
+      "seed-candidate-terminal",
+      "seed-candidate-lunch",
+      "seed-candidate-converter",
+    ]);
+  });
 });

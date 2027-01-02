@@ -205,6 +205,8 @@ export function Plaza() {
     if (!home || !home.week.voteOpen || proposal.status !== "voting") return;
     const was = votes.has(proposal.id);
     const delta = was ? -1 : 1;
+    const previousHome = home;
+    const previousVotes = new Set(votes);
     setVotes((current) => {
       const next = new Set(current);
       if (was) next.delete(proposal.id);
@@ -233,17 +235,34 @@ export function Plaza() {
         else next.delete(proposal.id);
         return next;
       });
+      const applyVoteCount = (current: HomeResponse | null): HomeResponse | null =>
+        current
+          ? {
+              ...current,
+              proposals: current.proposals.map((item) =>
+                item.id === proposal.id ? { ...item, voteCount: result.voteCount } : item,
+              ),
+            }
+          : current;
+      setHome(applyVoteCount);
       const nextHome = await api<HomeResponse>("/api/home");
-      setHome(nextHome);
+      const merged = applyVoteCount(nextHome) ?? nextHome;
+      setHome(merged);
       if (result.voted) {
-        const ranked = sortProposals(nextHome.proposals, "votes");
+        const ranked = sortProposals(merged.proposals, "votes");
         const rank = ranked.findIndex((item) => item.id === proposal.id) + 1;
         const voteCount = ranked.find((item) => item.id === proposal.id)?.voteCount ?? result.voteCount;
         if (rank > 0) toast(`지금 ${rank}위 · ${voteCount}표`);
       }
     } catch (reason) {
+      setHome(previousHome);
+      setVotes(previousVotes);
       toast(explainApiError(reason, "투표하지 못했어요."));
-      await load();
+      try {
+        await load();
+      } catch {
+        /* snapshot already restored */
+      }
     }
   }
 
@@ -314,7 +333,7 @@ export function Plaza() {
       : "한 줄로 남겨 주세요.";
   const entryCta = home.settings.writesFrozen ? "안내 보기" : `${roundNumber}회차에 제안하기`;
   const allZeroVotes = isAllZeroRound(active);
-  const { boardPrimary, boardMoreSeeds } = plazaBoardLists(primary, moreSeeds, allZeroVotes);
+  const { boardPrimary, boardMoreSeeds } = plazaBoardLists(primary, moreSeeds, allZeroVotes, sort);
   const titlePlaceholder = PROPOSAL_TITLE_PLACEHOLDER;
   const emptyRound = active.length === 0;
   const previewFeatures = features.filter((feature) => feature.week === 0 && feature.operatorMade);
