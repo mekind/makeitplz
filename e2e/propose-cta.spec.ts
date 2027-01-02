@@ -17,6 +17,13 @@ const SEEDS = [
   ["seed-candidate-terminal", "바쁜 척 가짜 터미널"],
   ["seed-candidate-lunch", "점심 메뉴 룰렛"],
   ["seed-candidate-converter", "광고 없는 JSON·JWT·타임스탬프 변환기"],
+  ["seed-candidate-salary", "실시간 월급 루팡 카운터"],
+  ["seed-candidate-click", "10초 광클 챌린지"],
+  ["seed-candidate-bubble", "무한 뽁뽁이"],
+  ["seed-candidate-fortune", "오늘의 개발자 포춘쿠키"],
+  ["seed-candidate-balance", "1초 밸런스 게임"],
+  ["seed-candidate-win98", "윈도우 98 레트로 테마 스위치"],
+  ["seed-candidate-lofi", "비 오는 날 Lo-fi 백색소음"],
 ] as const;
 
 const SECTION_TITLE = "다음에 붙일 기능, 한 줄로 제안해 주세요";
@@ -49,7 +56,27 @@ function proposals() {
   }));
 }
 
+async function mockTurnstile(page: Page, autoComplete: boolean): Promise<void> {
+  await page.addInitScript((complete) => {
+    const state = { renders: 0, callbacks: [] as Array<(token: string) => void> };
+    (window as unknown as { __turnstileState: typeof state }).__turnstileState = state;
+    window.turnstile = {
+      render: (_element, options) => {
+        state.renders += 1;
+        const callback = options.callback;
+        if (typeof callback === "function") {
+          if (complete) callback(`token-${state.renders}`);
+          else state.callbacks.push(callback as (token: string) => void);
+        }
+        return `widget-${state.renders}`;
+      },
+      remove: () => undefined,
+    };
+  }, autoComplete);
+}
+
 async function mockPlaza(page: Page, requireApproval = true): Promise<void> {
+  await mockTurnstile(page, true);
   await page.route("**/api/home", async (route) => {
     await route.fulfill({
       status: 200,
@@ -64,7 +91,7 @@ async function mockPlaza(page: Page, requireApproval = true): Promise<void> {
         buildPhase: "voting",
         previousBuild: null,
         previousBuilds: [],
-        turnstileSiteKey: null,
+        turnstileSiteKey: "e2e-site-key",
       }),
     });
   });
@@ -187,6 +214,81 @@ for (const viewport of [
       expect(measured.bottom).toBeLessThanOrEqual(viewport.height);
       expect(measured.overflow).toBeLessThanOrEqual(1);
       expect(measured.forms).toBe(1);
+      await expect(page.locator(".plaza-proposal .form-theme-hint")).toHaveCount(0);
+      await expect(page.locator(".plaza-proposal .turnstile-hint")).toBeVisible();
     });
   }
 }
+
+test("leaving the plaza after proposal focus still lets guestbook request a token", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockTurnstile(page, false);
+  await page.route("**/api/home", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        week: WEEK,
+        submission: { weekId: WEEK.id, label: WEEK.label, queued: false },
+        proposals: proposals(),
+        excluded: [],
+        settings: { writesFrozen: false, requireApproval: true },
+        pendingTie: false,
+        buildPhase: "voting",
+        previousBuild: null,
+        previousBuilds: [],
+        turnstileSiteKey: "e2e-site-key",
+      }),
+    });
+  });
+  await page.route("**/api/me", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ votes: [] }),
+    });
+  });
+  await page.route("**/api/guestbook", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ entries: [] }),
+      });
+      return;
+    }
+    const body = route.request().postDataJSON() as { turnstileToken?: string };
+    expect(body.turnstileToken).toBeTruthy();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        entry: { id: "guest-1", nickname: "익명", message: "안녕하세요", createdAt: "2027-01-02T04:00:00.000Z" },
+      }),
+    });
+  });
+
+  await page.goto("/");
+  await page.locator(".plaza-proposal input").first().focus();
+  await expect
+    .poll(async () => page.evaluate(() => (window as unknown as { __turnstileState: { renders: number } }).__turnstileState.renders))
+    .toBeGreaterThan(0);
+
+  await page.goto("/gallery/w00-guestbook");
+  await page.getByPlaceholder("한 줄만 적어 주세요").fill("안녕하세요");
+  const posted = page.waitForRequest((request) => request.url().includes("/api/guestbook") && request.method() === "POST");
+  await page.getByRole("button", { name: "남기기" }).click();
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () => (window as unknown as { __turnstileState: { callbacks: unknown[] } }).__turnstileState.callbacks.length,
+      ),
+    )
+    .toBeGreaterThan(0);
+  await page.evaluate(() => {
+    const state = (window as unknown as { __turnstileState: { callbacks: Array<(token: string) => void> } }).__turnstileState;
+    for (const callback of state.callbacks.splice(0)) callback("guest-token");
+  });
+  const request = await posted;
+  expect((request.postDataJSON() as { turnstileToken?: string }).turnstileToken).toBe("guest-token");
+});

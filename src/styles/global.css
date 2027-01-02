@@ -377,6 +377,22 @@ svg { display: block; }
   color: var(--mip-ink-2);
   opacity: 1;
 }
+.propose-turnstile {
+  display: grid;
+  gap: 0;
+}
+.plaza-proposal .turnstile-hint {
+  color: var(--mip-ink-2);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.turnstile-slot:empty {
+  height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
 .turnstile-slot .turnstile-host {
   position: static;
   right: auto;
@@ -638,7 +654,6 @@ svg { display: block; }
 }
 .admin-builds .admin-actions { flex-wrap: wrap; }
 .plaza-notices { display: grid; gap: 8px; }
-.plaza-notices-mobile { display: none; }
 .pending-share-notice {
   display: grid;
   gap: 10px;
@@ -932,7 +947,7 @@ html[data-input-focus="1"] .pixel-roam {
     align-items: start;
   }
   .shell:has(.plaza-layout) { padding-top: 8px; }
-  .plaza-layout { gap: 6px 32px; }
+  .plaza-layout { gap: 4px 32px; }
   .plaza-hero { gap: 4px; }
   .plaza-hero,
   .plaza-proposal { grid-column: 1 / -1; }

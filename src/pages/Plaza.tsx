@@ -19,7 +19,7 @@ import { reportVoteNetworkFailure } from "@/lib/referral";
 import { writeOwnerToken } from "@/lib/ownerToken";
 import { isAllZeroRound, leadingVoteIds, plazaBoardLists, splitPlazaCandidates } from "@/lib/plazaList";
 import { useToast } from "@/lib/toast";
-import { getTurnstileToken, prefetchTurnstileToken } from "@/lib/turnstile";
+import { getTurnstileToken, prefetchTurnstileToken, releaseTurnstileHost } from "@/lib/turnstile";
 import { RulesBanner } from "@/components/RulesBanner";
 import { BuildCard } from "@/components/BuildCard";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -121,6 +121,11 @@ export function Plaza() {
     if (!highlight || !home) return;
     if (moreSeeds.some((item) => item.id === highlight)) setSeedsOpen(true);
   }, [highlight, home, moreSeeds]);
+
+  useEffect(() => {
+    const slot = turnstileSlotRef.current;
+    return () => releaseTurnstileHost(slot);
+  }, [home?.turnstileSiteKey]);
 
   useEffect(() => {
     if (!highlight || !home) return;
@@ -415,7 +420,6 @@ export function Plaza() {
       </Button>
       <p className="propose-approval">{approvalHelper}</p>
       {entryCopy ? <p className="note propose-status">{entryCopy}</p> : null}
-      {theme ? <p className="note form-theme-hint propose-more">이번 회차 주제: {theme}</p> : null}
       {home.turnstileSiteKey ? (
         <div className="propose-turnstile">
           <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p>

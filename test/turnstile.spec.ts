@@ -96,4 +96,73 @@ describe("turnstile token reservation", () => {
     expect(tokens.every(Boolean)).toBe(true);
     expect(new Set(tokens).size).toBe(tokens.length);
   });
+
+  it("releases a section widget on unmount so the next token renders on the body", async () => {
+    const bodyHosts: unknown[] = [];
+    const removedIds: string[] = [];
+    let renders = 0;
+    const sectionHost = {
+      isConnected: true,
+      appendChild(node: { parent?: unknown }) {
+        node.parent = sectionHost;
+      },
+    };
+    Object.assign(globalThis, {
+      window: {
+        turnstile: {
+          render(_element: unknown, options: TurnstileOptions) {
+            renders += 1;
+            const id = `widget-${renders}`;
+            if (renders > 1) options.callback?.(`token-${renders}`);
+            return id;
+          },
+          remove(id: string) {
+            removedIds.push(id);
+          },
+        },
+      },
+      document: {
+        createElement() {
+          return {
+            className: "",
+            dataset: {} as { widget?: string },
+            parent: null as unknown,
+            remove() {
+              this.parent = null;
+            },
+          };
+        },
+        head: { appendChild() {} },
+        body: {
+          appendChild(node: unknown) {
+            bodyHosts.push(node);
+          },
+        },
+      },
+    });
+
+    const { prefetchTurnstileToken, getTurnstileToken, releaseTurnstileHost } = await loadTurnstileRelease();
+    prefetchTurnstileToken("site-key", sectionHost as unknown as HTMLElement);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(renders).toBe(1);
+
+    sectionHost.isConnected = false;
+    releaseTurnstileHost(sectionHost as unknown as HTMLElement);
+    expect(removedIds).toEqual(["widget-1"]);
+
+    const token = await getTurnstileToken("site-key");
+    expect(token).toBe("token-2");
+    expect(bodyHosts.length).toBeGreaterThan(0);
+  });
 });
+
+async function loadTurnstileRelease(): Promise<{
+  prefetchTurnstileToken: (siteKey: string | null, hostParent?: HTMLElement | null) => void;
+  getTurnstileToken: (siteKey: string | null) => Promise<string | null>;
+  releaseTurnstileHost: (hostParent: HTMLElement | null) => void;
+}> {
+  vi.resetModules();
+  const specifier = "../src/lib/turnstile";
+  return import(specifier);
+}
