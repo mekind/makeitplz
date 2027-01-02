@@ -22,15 +22,18 @@ import {
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
 /** Keep the guestbook nickname field below the sticky header after a footer jump. */
-function keepGuestbookNicknameClear(): void {
+function keepGuestbookNicknameClear(): boolean {
   const input = document.querySelector("#runner input[placeholder='닉네임 · 비우면 익명']");
-  if (!(input instanceof HTMLElement)) return;
+  if (!(input instanceof HTMLElement)) return false;
   const header = document.querySelector(".site-header");
   const headerBottom = header instanceof HTMLElement ? header.getBoundingClientRect().bottom : 56;
+  const rect = input.getBoundingClientRect();
+  // The visitor already scrolled the field away. Do not pull it back.
+  if (rect.bottom <= headerBottom) return true;
   const minTop = headerBottom + 8;
-  const inputTop = input.getBoundingClientRect().top;
-  if (inputTop >= minTop) return;
-  window.scrollTo({ top: Math.max(0, window.scrollY + inputTop - minTop), left: 0, behavior: "auto" });
+  if (rect.top >= minTop) return true;
+  window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - minTop), left: 0, behavior: "auto" });
+  return true;
 }
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
@@ -145,9 +148,11 @@ export function Gallery() {
       const offset = headerHeight + 12;
       const top = runner.getBoundingClientRect().top + window.scrollY - offset;
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
-      keepGuestbookNicknameClear();
+      if (keepGuestbookNicknameClear()) observer.disconnect();
     });
-    const observer = new MutationObserver(() => keepGuestbookNicknameClear());
+    const observer = new MutationObserver(() => {
+      if (keepGuestbookNicknameClear()) observer.disconnect();
+    });
     const runner = document.getElementById("runner");
     if (runner) observer.observe(runner, { childList: true, subtree: true });
     return () => {

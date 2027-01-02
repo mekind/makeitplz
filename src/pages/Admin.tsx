@@ -75,12 +75,14 @@ export function Admin() {
       setError("");
       setLocked(false);
     } catch (reasonError) {
-      if (reasonError instanceof ApiError && reasonError.status === 401) {
+      if (reasonError instanceof ApiError && reasonError.status === 401 && (fromSubmit || !data)) {
         setLocked(true);
         setError(fromSubmit ? "토큰이 맞지 않아요." : "");
-        return;
+        if (!fromSubmit) return;
+      } else if (!(reasonError instanceof ApiError && reasonError.status === 401)) {
+        setError(reasonError instanceof ApiError ? reasonError.message : "관리 화면을 열지 못했어요.");
       }
-      setError(reasonError instanceof ApiError ? reasonError.message : "관리 화면을 열지 못했어요.");
+      throw reasonError;
     }
   }
 
@@ -102,7 +104,9 @@ export function Admin() {
   }
 
   useEffect(() => {
-    void load();
+    void load().catch(() => {
+      // load() already stores the lock or error state for the first paint.
+    });
   }, []);
 
   async function run(path: string, body?: unknown): Promise<void> {
@@ -161,7 +165,9 @@ export function Admin() {
           onSubmit={(event) => {
             event.preventDefault();
             writeAdminToken(token.trim());
-            void load(true);
+            void load(true).catch(() => {
+              // Wrong token and other submit failures are already shown on the lock screen.
+            });
           }}
         >
           <label>
