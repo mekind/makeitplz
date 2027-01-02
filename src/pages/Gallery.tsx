@@ -157,7 +157,9 @@ export function Gallery() {
       const header = document.querySelector(".site-header");
       const headerHeight = header instanceof HTMLElement ? header.getBoundingClientRect().height : 56;
       const offset = headerHeight + 12;
-      const top = documentOffsetTop(runner) - offset;
+      const layout = runner.parentElement;
+      const anchor = layout instanceof HTMLElement ? layout : runner;
+      const top = documentOffsetTop(anchor) - offset;
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
       if (keepGuestbookNicknameClear()) observer.disconnect();
     });

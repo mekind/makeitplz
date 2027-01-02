@@ -38,6 +38,8 @@ const FOOTER_STARTS = [
   { width: 1280, height: 800, path: "/gallery" },
   { width: 1024, height: 768, path: "/" },
   { width: 1024, height: 768, path: "/gallery" },
+  { width: 900, height: 844, path: "/" },
+  { width: 900, height: 844, path: "/gallery" },
 ] as const;
 
 async function nicknamePlacement(page: import("@playwright/test").Page): Promise<{ gap: number; inView: boolean }> {
