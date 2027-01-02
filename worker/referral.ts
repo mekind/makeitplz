@@ -2,9 +2,10 @@ import { eq, sql } from "drizzle-orm";
 import {
   REFERRAL_CHANNELS,
   referralLabel,
-  type ReferralChannelId,
   type ReferralStatsResponse,
+  type VisitChannelId,
 } from "../shared/referral";
+import { DIRECT_DAY_CAP } from "./opsCounters";
 import { addDays, kstParts } from "../shared/week";
 import type { AppDb } from "./db/client";
 import { getDb } from "./db/client";
@@ -49,7 +50,7 @@ async function writesFrozen(db: AppDb): Promise<boolean> {
  */
 export async function recordReferralVisit(
   env: MakeItPlzEnv,
-  channel: ReferralChannelId,
+  channel: VisitChannelId,
   now = new Date(),
 ): Promise<"counted" | "skipped"> {
   try {
@@ -57,6 +58,7 @@ export async function recordReferralVisit(
     if (await writesFrozen(db)) return "skipped";
 
     const dayKst = kstCalendarDay(now);
+    const cap = channel === "direct" ? DIRECT_DAY_CAP : REFERRAL_DAY_CAP;
     await db
       .insert(referralVisits)
       .values({ channel, dayKst, visitCount: 1 })
@@ -64,7 +66,7 @@ export async function recordReferralVisit(
         target: [referralVisits.channel, referralVisits.dayKst],
         set: { visitCount: sql`${referralVisits.visitCount} + 1` },
         // Skip the update (no write) once the channel-day counter is already at the cap.
-        setWhere: sql`${referralVisits.visitCount} < ${REFERRAL_DAY_CAP}`,
+        setWhere: sql`${referralVisits.visitCount} < ${cap}`,
       });
     return "counted";
   } catch {

@@ -70,11 +70,11 @@ describe("POST /api/ref", () => {
     });
     expect(again.status).toBe(204);
 
-    const ignored = await call("/api/ref", {
+    const unknown = await call("/api/ref", {
       method: "POST",
       body: JSON.stringify({ ref: "spam" }),
     });
-    expect(ignored.status).toBe(204);
+    expect(unknown.status).toBe(204);
 
     const rows = await getDb(env.DB).select().from(referralVisits).where(eq(referralVisits.channel, "x"));
     expect(rows).toHaveLength(1);
@@ -83,6 +83,9 @@ describe("POST /api/ref", () => {
 
     const spam = await getDb(env.DB).select().from(referralVisits).where(eq(referralVisits.channel, "spam"));
     expect(spam).toHaveLength(0);
+    const direct = await getDb(env.DB).select().from(referralVisits).where(eq(referralVisits.channel, "direct"));
+    expect(direct).toHaveLength(1);
+    expect(direct[0]?.visitCount).toBe(1);
 
     const rates = await getDb(env.DB).select().from(rateLimits);
     expect(rates).toHaveLength(0);
