@@ -28,7 +28,6 @@ export default function Guestbook() {
     ]);
     setEntries(list.entries);
     setSiteKey(home.turnstileSiteKey);
-    prefetchTurnstileToken(home.turnstileSiteKey);
     setRequireApproval(Boolean(home.settings?.requireApproval));
     setError("");
     setLoaded(true);
@@ -77,6 +76,7 @@ export default function Guestbook() {
           maxLength={12}
           placeholder="닉네임 · 비우면 익명"
           onChange={(event) => setNickname(event.target.value)}
+          onFocus={() => prefetchTurnstileToken(siteKey)}
         />
         <Field
           label="한 줄"
@@ -85,6 +85,7 @@ export default function Guestbook() {
           required
           placeholder="한 줄만 적어 주세요"
           onChange={(event) => setMessage(event.target.value)}
+          onFocus={() => prefetchTurnstileToken(siteKey)}
         />
         <Button variant="primary" type="submit" disabled={pending}>
           {pending ? "남기는 중" : "남기기"}

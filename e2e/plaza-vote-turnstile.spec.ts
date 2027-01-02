@@ -91,13 +91,15 @@ test("vote and cancel use a fresh turnstile token each time", async ({ page }) =
   await page.goto("/");
   const vote = page.getByRole("button", { name: /이거요/ });
   await expect(vote).toBeVisible();
-  await expect
-    .poll(async () => page.evaluate(() => (window as unknown as { __turnstileIssued: () => number }).__turnstileIssued()))
-    .toBeGreaterThan(0);
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => (window as unknown as { __turnstileIssued: () => number }).__turnstileIssued())).toBe(0);
 
   await vote.click();
   await expect(page.getByRole("button", { name: /투표함/ })).toBeVisible();
   await expect.poll(() => tokens.length).toBe(1);
+  await expect
+    .poll(async () => page.evaluate(() => (window as unknown as { __turnstileIssued: () => number }).__turnstileIssued()))
+    .toBeGreaterThanOrEqual(2);
 
   await page.getByRole("button", { name: /투표함/ }).click();
   await expect(page.getByRole("button", { name: /이거요/ })).toBeVisible();
@@ -106,6 +108,5 @@ test("vote and cancel use a fresh turnstile token each time", async ({ page }) =
   expect(tokens[0]).toBeTruthy();
   expect(tokens[1]).toBeTruthy();
   expect(tokens[0]).not.toBe(tokens[1]);
-  const issued = await page.evaluate(() => (window as unknown as { __turnstileIssued: () => number }).__turnstileIssued());
-  expect(issued).toBeGreaterThanOrEqual(2);
+  expect(tokens[1]).toBe("token-2");
 });
