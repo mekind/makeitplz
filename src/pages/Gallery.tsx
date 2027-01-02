@@ -174,21 +174,36 @@ export function Gallery() {
     let settleFrame2 = 0;
     let fallback = 0;
     let visitorMoved = false;
+    let aligning = false;
+    let alignedY = window.scrollY;
+    let intentUntil = 0;
     const settleDeadline = performance.now() + 1600;
 
     const scrollWindowTo = (top: number) => {
       window.scrollTo({ top, left: 0, behavior: "auto" });
     };
 
-    // Layout clamp, anchoring, and viewport shifts also change scrollY.
-    // Only a real gesture should keep the later guestbook alignment from running.
-    const markVisitorMove = () => {
-      if (!finished) visitorMoved = true;
+    const noteAlign = () => {
+      alignedY = window.scrollY;
     };
+
+    // A tap or a key in a field is not a scroll. Confirm visitor movement only
+    // when a gesture is followed by an actual scrollY change.
+    const noteIntent = () => {
+      if (!finished) intentUntil = performance.now() + 500;
+    };
+    const typingTarget = (target: EventTarget | null) =>
+      target instanceof HTMLElement && Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
     const onVisitorKey = (event: KeyboardEvent) => {
+      if (typingTarget(event.target)) return;
       if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "PageUp" || event.key === "PageDown" || event.key === "Home" || event.key === "End" || event.key === " ") {
-        markVisitorMove();
+        noteIntent();
       }
+    };
+    const onScroll = () => {
+      if (finished || visitorMoved || aligning) return;
+      if (performance.now() > intentUntil) return;
+      if (Math.abs(window.scrollY - alignedY) > 2) visitorMoved = true;
     };
 
     const stop = () => {
@@ -196,9 +211,12 @@ export function Gallery() {
       window.cancelAnimationFrame(settleFrame);
       window.cancelAnimationFrame(settleFrame2);
       window.clearTimeout(fallback);
-      window.removeEventListener("wheel", markVisitorMove);
-      window.removeEventListener("touchmove", markVisitorMove);
+      window.removeEventListener("wheel", noteIntent);
+      window.removeEventListener("touchmove", noteIntent);
+      window.removeEventListener("pointerdown", noteIntent);
+      window.removeEventListener("focusin", noteIntent);
       window.removeEventListener("keydown", onVisitorKey);
+      window.removeEventListener("scroll", onScroll);
       observer.disconnect();
       resize.disconnect();
     };
@@ -213,10 +231,19 @@ export function Gallery() {
       return true;
     };
 
-    const alignGuestbook = () => alignGuestbookRunner();
+    const alignGuestbook = () => {
+      aligning = true;
+      const placed = alignGuestbookRunner();
+      noteAlign();
+      aligning = false;
+      return placed;
+    };
 
     const clearNickname = () => {
+      aligning = true;
       keepGuestbookNicknameClear();
+      noteAlign();
+      aligning = false;
     };
 
     // Cards and the guestbook list can grow the page after the first jump.
@@ -295,9 +322,12 @@ export function Gallery() {
     const runner = document.getElementById("runner");
     if (runner) observer.observe(runner, { childList: true, subtree: true });
     if (guestbookLanding) {
-      window.addEventListener("wheel", markVisitorMove, { passive: true });
-      window.addEventListener("touchmove", markVisitorMove, { passive: true });
+      window.addEventListener("wheel", noteIntent, { passive: true });
+      window.addEventListener("touchmove", noteIntent, { passive: true });
+      window.addEventListener("pointerdown", noteIntent);
+      window.addEventListener("focusin", noteIntent);
       window.addEventListener("keydown", onVisitorKey);
+      window.addEventListener("scroll", onScroll, { passive: true });
       resize.observe(document.documentElement);
     }
     return () => {
