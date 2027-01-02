@@ -82,6 +82,8 @@ export function Plaza() {
   const [pendingShareNotice, setPendingShareNotice] = useState(false);
   const [submittedProposalId, setSubmittedProposalId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const pendingNoticeRef = useRef<HTMLDivElement>(null);
+  const scrollPendingRef = useRef(false);
   const highlight = new URLSearchParams(window.location.search).get("highlight");
 
   async function load(): Promise<void> {
@@ -137,6 +139,46 @@ export function Plaza() {
     titleInputRef.current?.focus();
   }, [mobileFormOpen]);
 
+  useEffect(() => {
+    if (!mobileFormOpen) return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const revealForm = () => {
+      const input = titleInputRef.current;
+      const submit = input?.form?.querySelector<HTMLElement>('button[type="submit"]');
+      if (!input || !submit) return;
+      const headerBottom = document.querySelector(".site-header")?.getBoundingClientRect().bottom ?? 56;
+      const visibleTop = Math.max(viewport.offsetTop, headerBottom) + 8;
+      const visibleBottom = viewport.offsetTop + viewport.height - 8;
+      const submitRect = submit.getBoundingClientRect();
+      if (submitRect.bottom > visibleBottom) {
+        window.scrollBy(0, submitRect.bottom - visibleBottom);
+      }
+      const inputRect = input.getBoundingClientRect();
+      if (inputRect.top < visibleTop) {
+        window.scrollBy(0, inputRect.top - visibleTop);
+      }
+    };
+    viewport.addEventListener("resize", revealForm);
+    viewport.addEventListener("scroll", revealForm);
+    revealForm();
+    return () => {
+      viewport.removeEventListener("resize", revealForm);
+      viewport.removeEventListener("scroll", revealForm);
+    };
+  }, [mobileFormOpen]);
+
+  useEffect(() => {
+    if (!scrollPendingRef.current || !pendingShareNotice) return;
+    const node = pendingNoticeRef.current;
+    if (!node) return;
+    scrollPendingRef.current = false;
+    node.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }, [pendingShareNotice]);
+
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (!home) return;
@@ -166,6 +208,7 @@ export function Plaza() {
       }
       const approvalCopy = home.settings.requireApproval ? PROPOSAL_APPROVAL_COPY.on : PROPOSAL_APPROVAL_COPY.off;
       if (created.pending) {
+        scrollPendingRef.current = true;
         setPendingShareNotice(true);
         toast(approvalCopy);
       } else if (created.proposal) {
@@ -336,7 +379,11 @@ export function Plaza() {
     : !home.week.voteOpen && !home.settings.writesFrozen
       ? "다음 회차에 올라가요."
       : "한 줄로 남겨 주세요.";
-  const entryCta = home.settings.writesFrozen ? "안내 보기" : `${roundNumber}회차에 제안하기`;
+  const entryCta = home.settings.writesFrozen
+    ? "안내 보기"
+    : !prelaunch && home.week.voteOpen
+      ? "+ 기능 제안하기"
+      : `${roundNumber}회차에 제안하기`;
   const allZeroVotes = isAllZeroRound(active);
   const { boardPrimary, boardMoreSeeds } = plazaBoardLists(primary, moreSeeds, allZeroVotes, sort);
   const titlePlaceholder = PROPOSAL_TITLE_PLACEHOLDER;
@@ -439,22 +486,6 @@ export function Plaza() {
           이 사이트, <em>다음엔 뭘 붙일까요?</em>
         </h1>
         <p className="ui-lede">{PLAZA_LEDE}</p>
-        <RulesBanner />
-      </section>
-
-      {(home.settings.writesFrozen || (!prelaunch && !home.week.voteOpen && !home.settings.writesFrozen)) && (
-        <div className="plaza-notices plaza-notices-mobile" aria-live="polite">
-          {freezeNotes()}
-        </div>
-      )}
-
-      {pendingShareNotice ? <div className="plaza-notices plaza-notices-mobile">{pendingBlock()}</div> : null}
-
-      {(home.previousBuilds ?? (home.previousBuild ? [home.previousBuild] : [])).map((build) => (
-        <BuildCard key={build.weekId} build={build} currentWeekId={home.week.id} />
-      ))}
-
-      <Board aria-label="이번 회차 후보" id="candidates">
         <div className="propose-mobile-slot">
           {mobileFormOpen ? (
             <form className="propose-mobile" onSubmit={(event) => void onSubmit(event)}>
@@ -465,13 +496,39 @@ export function Plaza() {
               </button>
             </form>
           ) : (
-            <button type="button" className="propose-entry" onClick={() => setMobileFormOpen(true)}>
-              <span className="propose-entry-label">{entryCopy}</span>
-              <span className="cta">{entryCta}</span>
-            </button>
+            <div className="propose-cta">
+              <Button
+                variant="primary"
+                className="propose-cta-btn"
+                aria-expanded={mobileFormOpen}
+                onClick={() => setMobileFormOpen(true)}
+              >
+                {entryCta}
+              </Button>
+              <p className="propose-cta-note">한 줄이면 충분해요. 운영자 확인 후 광장에 공개돼요.</p>
+            </div>
           )}
         </div>
+        <RulesBanner />
+      </section>
 
+      {(home.settings.writesFrozen || (!prelaunch && !home.week.voteOpen && !home.settings.writesFrozen)) && (
+        <div className="plaza-notices plaza-notices-mobile" aria-live="polite">
+          {freezeNotes()}
+        </div>
+      )}
+
+      {pendingShareNotice ? (
+        <div className="plaza-notices plaza-notices-mobile" ref={pendingNoticeRef}>
+          {pendingBlock()}
+        </div>
+      ) : null}
+
+      {(home.previousBuilds ?? (home.previousBuild ? [home.previousBuild] : [])).map((build) => (
+        <BuildCard key={build.weekId} build={build} currentWeekId={home.week.id} />
+      ))}
+
+      <Board aria-label="이번 회차 후보" id="candidates">
         <BoardHead>
           <h2>
             이번 회차 후보<span className="count">{active.length}</span>
@@ -612,7 +669,7 @@ export function Plaza() {
       </Board>
 
       <aside className="plaza-side plaza-side-desktop">
-        <Panel>
+        <Panel className="propose-panel">
           <form className="propose" onSubmit={(event) => void onSubmit(event)}>
             <h2>기능 제안하기</h2>
             <p className="sub">한 줄이면 충분해요. {approvalHelper}</p>
