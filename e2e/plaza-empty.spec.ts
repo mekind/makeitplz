@@ -142,4 +142,19 @@ for (const viewport of [
     expect(await proposalPlaceholder(page)).toBe(PLACEHOLDER);
     await assertNoHorizontalOverflow(page);
   });
+
+  test(`${viewport.width}x${viewport.height} first votes keep all ten seeds open without more`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const proposals = SEED_TITLES.map(([id, title], index) =>
+      proposal(id, title, index === 0 ? 2 : index === 1 ? 1 : 0, index),
+    );
+    await mockHome(page, proposals);
+    await page.goto("/");
+    for (const [, title] of SEED_TITLES) {
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    }
+    await expect(page.locator("#candidates .ui-row")).toHaveCount(10);
+    await expect(page.getByText("더 보기")).toHaveCount(0);
+    await expect(page.getByText(/운영자 예시 \d+개 더 보기/)).toHaveCount(0);
+  });
 }

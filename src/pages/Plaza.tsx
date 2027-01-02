@@ -17,7 +17,7 @@ import { explainApiError } from "@/lib/errors";
 import { writeOwnerToken } from "@/lib/ownerToken";
 import { isAllZeroRound, leadingVoteIds, plazaBoardLists, splitPlazaCandidates } from "@/lib/plazaList";
 import { useToast } from "@/lib/toast";
-import { getTurnstileToken } from "@/lib/turnstile";
+import { getTurnstileToken, prefetchTurnstileToken } from "@/lib/turnstile";
 import { RulesBanner } from "@/components/RulesBanner";
 import { BuildCard } from "@/components/BuildCard";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -100,6 +100,10 @@ export function Plaza() {
       setError(explainApiError(reason, "광장을 불러오지 못했어요."));
     });
   }, []);
+
+  useEffect(() => {
+    prefetchTurnstileToken(home?.turnstileSiteKey ?? null);
+  }, [home?.turnstileSiteKey]);
 
   useEffect(() => {
     if (!home) return;

@@ -3,7 +3,7 @@ import { GUESTBOOK_HINT } from "@shared/copy";
 import type { GuestbookEntry } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
-import { getTurnstileToken } from "@/lib/turnstile";
+import { getTurnstileToken, prefetchTurnstileToken } from "@/lib/turnstile";
 import { Button, ErrorState, FeatureShell, Field } from "@/ui";
 
 interface ListResponse {
@@ -28,6 +28,7 @@ export default function Guestbook() {
     ]);
     setEntries(list.entries);
     setSiteKey(home.turnstileSiteKey);
+    prefetchTurnstileToken(home.turnstileSiteKey);
     setRequireApproval(Boolean(home.settings?.requireApproval));
     setError("");
     setLoaded(true);

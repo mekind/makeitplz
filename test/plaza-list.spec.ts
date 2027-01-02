@@ -104,6 +104,37 @@ describe("all-zero plaza expansion", () => {
     const expanded = plazaBoardLists(primary, moreSeeds, true);
     expect(expanded.boardMoreSeeds).toEqual([]);
     expect(expanded.boardPrimary.map((item) => item.id).sort()).toEqual(["a", "seed-candidate-other"]);
-    expect(plazaBoardLists(primary, moreSeeds, false)).toEqual({ boardPrimary: primary, boardMoreSeeds: moreSeeds });
+    const voted = plazaBoardLists(primary, moreSeeds, false);
+    expect(voted.boardMoreSeeds).toEqual([]);
+    expect(voted.boardPrimary.map((item) => item.id).sort()).toEqual(["a", "seed-candidate-other"]);
+  });
+
+  it("keeps all ten launch seeds on the board after the first votes", () => {
+    const ids = [
+      "seed-candidate-terminal",
+      "seed-candidate-lunch",
+      "seed-candidate-converter",
+      "seed-candidate-salary",
+      "seed-candidate-click",
+      "seed-candidate-bubble",
+      "seed-candidate-fortune",
+      "seed-candidate-balance",
+      "seed-candidate-win98",
+      "seed-candidate-lofi",
+    ];
+    const visible = ids.map((id, index) =>
+      proposal({
+        id,
+        title: id,
+        voteCount: index === 0 ? 2 : index === 1 ? 1 : 0,
+        operatorMade: true,
+      }),
+    );
+    const { primary, moreSeeds } = splitPlazaCandidates(visible, "votes");
+    expect(moreSeeds).toHaveLength(7);
+    const board = plazaBoardLists(primary, moreSeeds, false);
+    expect(board.boardMoreSeeds).toEqual([]);
+    expect(board.boardPrimary).toHaveLength(10);
+    expect(board.boardPrimary.map((item) => item.id).sort()).toEqual([...ids].sort());
   });
 });
