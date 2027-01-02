@@ -34,14 +34,22 @@ const FOOTER_STARTS = [
   { width: 390, height: 844, path: "/gallery" },
   { width: 360, height: 800, path: "/" },
   { width: 360, height: 800, path: "/gallery" },
+  { width: 1280, height: 800, path: "/" },
+  { width: 1280, height: 800, path: "/gallery" },
+  { width: 1024, height: 768, path: "/" },
+  { width: 1024, height: 768, path: "/gallery" },
 ] as const;
 
-async function nicknameGap(page: import("@playwright/test").Page): Promise<number> {
+async function nicknamePlacement(page: import("@playwright/test").Page): Promise<{ gap: number; inView: boolean }> {
   return page.evaluate(() => {
     const header = document.querySelector(".site-header");
     const input = document.querySelector("input[placeholder='닉네임 · 비우면 익명']");
-    if (!(header instanceof HTMLElement) || !(input instanceof HTMLElement)) return -1;
-    return input.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+    if (!(header instanceof HTMLElement) || !(input instanceof HTMLElement)) return { gap: -1, inView: false };
+    const rect = input.getBoundingClientRect();
+    return {
+      gap: rect.top - header.getBoundingClientRect().bottom,
+      inView: rect.top >= 0 && rect.bottom <= window.innerHeight && rect.bottom > rect.top,
+    };
   });
 }
 
@@ -63,13 +71,15 @@ for (const start of FOOTER_STARTS) {
     await page.waitForURL("**/gallery/w00-guestbook");
     await expect(page.getByPlaceholder("닉네임 · 비우면 익명")).toBeVisible();
     await page.waitForTimeout(1000);
-    const gapAt1s = await nicknameGap(page);
-    console.log(`${start.width} ${place} gap@1s=${gapAt1s}`);
-    expect(gapAt1s).toBeGreaterThanOrEqual(8);
+    const at1s = await nicknamePlacement(page);
+    console.log(`${start.width} ${place} gap@1s=${at1s.gap} inView=${at1s.inView}`);
+    expect(at1s.gap).toBeGreaterThanOrEqual(8);
+    expect(at1s.inView).toBe(true);
     await page.waitForTimeout(1000);
-    const gapAt2s = await nicknameGap(page);
-    console.log(`${start.width} ${place} gap@2s=${gapAt2s}`);
-    expect(gapAt2s).toBeGreaterThanOrEqual(8);
+    const at2s = await nicknamePlacement(page);
+    console.log(`${start.width} ${place} gap@2s=${at2s.gap} inView=${at2s.inView}`);
+    expect(at2s.gap).toBeGreaterThanOrEqual(8);
+    expect(at2s.inView).toBe(true);
   });
 }
 

@@ -21,6 +21,17 @@ import {
 } from "@/lib/runnerScroll";
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
+/** Document offset, ignoring sticky shifts of the element or its ancestors. */
+function documentOffsetTop(element: HTMLElement): number {
+  let top = 0;
+  let node: HTMLElement | null = element;
+  while (node) {
+    top += node.offsetTop;
+    node = node.offsetParent instanceof HTMLElement ? node.offsetParent : null;
+  }
+  return top;
+}
+
 /** Keep the guestbook nickname field below the sticky header after a footer jump. */
 function keepGuestbookNicknameClear(): boolean {
   const input = document.querySelector("#runner input[placeholder='닉네임 · 비우면 익명']");
@@ -146,7 +157,7 @@ export function Gallery() {
       const header = document.querySelector(".site-header");
       const headerHeight = header instanceof HTMLElement ? header.getBoundingClientRect().height : 56;
       const offset = headerHeight + 12;
-      const top = runner.getBoundingClientRect().top + window.scrollY - offset;
+      const top = documentOffsetTop(runner) - offset;
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
       if (keepGuestbookNicknameClear()) observer.disconnect();
     });
