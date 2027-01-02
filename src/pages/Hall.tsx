@@ -5,14 +5,12 @@ import type { HallEntry } from "@shared/types";
 import { formatKst, formatWeekLabelKo } from "@shared/week";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
-import { sourceUrl } from "@/lib/source";
 import { OperatorBadge } from "@/components/OperatorBadge";
-import { EmptyState, ErrorState, LoadingState, PageHeader, Panel } from "@/ui";
+import { EmptyState, ErrorState, LoadingState, PageHeader } from "@/ui";
 
 export function Hall() {
   const [entries, setEntries] = useState<HallEntry[] | null>(null);
   const [error, setError] = useState("");
-  const repo = sourceUrl();
 
   async function load(): Promise<void> {
     const data = await api<{ entries: HallEntry[] }>("/api/hall");
@@ -80,17 +78,6 @@ export function Hall() {
           )
         ) : null}
       </div>
-      {entries ? (
-        <Panel className="source-card">
-          <p className="source-pill">소스 공개(읽기 전용)</p>
-          <h2>한 사이트에 계속 쌓여요.</h2>
-          <p>코어는 그대로 두고, 매주 기능은 `src/features` 폴더와 레지스트리에만 추가합니다.</p>
-          <p className="source-path">src/features/registry.ts</p>
-          <a href={repo} rel="noreferrer">
-            GitHub에서 코드 보기
-          </a>
-        </Panel>
-      ) : null}
     </div>
   );
 }

@@ -20,7 +20,6 @@ import {
   routeChangeScrollAction,
   setActiveScrollKey,
 } from "@/lib/runnerScroll";
-import { sourceUrl } from "@/lib/source";
 import { useLab } from "@/lib/lab";
 import { LabSwitch } from "./LabSwitch";
 import { Logo } from "./Logo";
@@ -42,7 +41,6 @@ export function Layout() {
   const { safe } = useLab();
   const section =
     TITLES[location.pathname] ?? (location.pathname.startsWith("/gallery") ? "박물관" : "MakeItPlz");
-  const repo = sourceUrl();
 
   useEffect(() => {
     document.title = `MakeItPlz — ${section}`;
@@ -205,12 +203,10 @@ export function Layout() {
             {FOOTER_PRIVACY.storageTrail}{" "}
             <span className="footer-nowrap">{FOOTER_PRIVACY.deletion}</span>{" "}
             <span className="footer-nowrap">
-              <a href={CONTACT.href} rel="noreferrer">
-                {CONTACT.deletionLabel}
-              </a>
-              로
+              <a href={CONTACT.href}>{CONTACT.deletionLabel}</a>
+              으로
             </span>{" "}
-            남겨 주세요.
+            보내 주세요.
           </p>
           <ResultsXNote className="footer-results-x" />
           <div className="footer-contact">
@@ -238,19 +234,13 @@ export function Layout() {
                 </a>
               </li>
               <li>
-                <a href={CONTACT.href} target="_blank" rel="noopener noreferrer">
+                <a href={CONTACT.href}>
                   {CONTACT.deletionLead} {CONTACT.deletionLabel}
                 </a>
               </li>
             </ul>
           </div>
-          <p className="footer-source">
-            <a href={repo} rel="noreferrer">
-              GitHub에서 코드 보기
-            </a>
-          </p>
         </div>
-        <p className="source-pill">소스 공개(읽기 전용)</p>
         <p className="muted">
           © {new Date().getFullYear()} MakeItPlz · <a href="/admin">관리</a>
         </p>

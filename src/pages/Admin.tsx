@@ -144,7 +144,7 @@ export function Admin() {
         <p className="form-error" role="alert">
           {error}
         </p>
-        <p className="muted">프로덕션에서는 ADMIN_TOKEN 또는 검증된 Cloudflare Access JWT가 필요합니다. 로컬은 ENVIRONMENT=development 이고 ADMIN_DEV_BYPASS=1 일 때만 바로 열립니다.</p>
+        <p className="muted">관리자만 들어올 수 있어요.</p>
         <form
           className="propose"
           onSubmit={(event) => {
@@ -157,7 +157,7 @@ export function Admin() {
         >
           <label>
             <span className="sr-only">관리자 토큰</span>
-            <input value={token} onChange={(event) => setToken(event.target.value)} type="password" autoComplete="off" placeholder="ADMIN_TOKEN" />
+            <input value={token} onChange={(event) => setToken(event.target.value)} type="password" autoComplete="off" placeholder="관리자 토큰" />
           </label>
           <button className="btn btn-primary" type="submit">
             토큰으로 열기
@@ -179,7 +179,7 @@ export function Admin() {
           시드·이월 실행
         </button>
       </header>
-      {data.devBypass ? <p className="admin-banner">로컬 관리자 우회가 켜져 있어요. 프로덕션에서는 ADMIN_TOKEN 또는 검증된 Access JWT만 통과합니다.</p> : null}
+      {data.devBypass ? <p className="admin-banner">로컬 개발용 우회가 켜져 있어요.</p> : null}
 
       {(data.pendingTies ?? []).length > 0 ? (
         <section className="stack tie-queue" aria-label="동점 대기">

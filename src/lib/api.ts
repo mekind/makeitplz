@@ -9,18 +9,18 @@ export class ApiError extends Error {
   }
 }
 
-const ADMIN_TOKEN_KEY = "makeitplz.adminToken";
+const ADMIN_SESSION_KEY = "makeitplz.adminToken";
 
 export function readAdminToken(): string {
   try {
-    return sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? "";
+    return sessionStorage.getItem(ADMIN_SESSION_KEY) ?? "";
   } catch {
     return "";
   }
 }
 
 export function writeAdminToken(token: string): void {
-  sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
+  sessionStorage.setItem(ADMIN_SESSION_KEY, token);
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
