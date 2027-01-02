@@ -1,4 +1,5 @@
-import { calendarDDay, closeWeekdayKo, formatCloseClock, isPreLaunch, preLaunchStatusText } from "@shared/week";
+import { ROUND1_OPEN_STATUS } from "@shared/copy";
+import { calendarDDay, closeWeekdayKo, formatCloseClock, isPreLaunch, launchRoundNumber, preLaunchStatusText } from "@shared/week";
 import type { PlazaBuildPhase, WeekView } from "@shared/types";
 import { useEffect, useState } from "react";
 
@@ -27,10 +28,18 @@ export function StatusLine({ week, buildPhase }: { week: WeekView; buildPhase: P
     return () => window.clearInterval(id);
   }, []);
 
-  if (isPreLaunch(new Date(now))) {
+  if (isPreLaunch(new Date(now)) && !week.voteOpen) {
     return (
       <div className="status-line" role="status">
         <span>{preLaunchStatusText()}</span>
+      </div>
+    );
+  }
+
+  if (launchRoundNumber(week.id) === 1 && week.voteOpen) {
+    return (
+      <div className="status-line" role="status">
+        <span className="status-live">{ROUND1_OPEN_STATUS}</span>
       </div>
     );
   }
