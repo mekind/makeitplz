@@ -35,14 +35,14 @@ function removeWidget(turnstile: TurnstileApi, widgetId: string): void {
   turnstile.remove(widgetId);
 }
 
-function issueToken(siteKey: string): Promise<IssuedToken> {
+function issueToken(siteKey: string, hostParent?: HTMLElement | null): Promise<IssuedToken> {
   return loadScript().then(() => {
     const turnstile = window.turnstile;
     if (!turnstile) throw new Error("turnstile");
     return new Promise<IssuedToken>((resolve, reject) => {
       const host = document.createElement("div");
       host.className = "turnstile-host";
-      document.body.appendChild(host);
+      (hostParent ?? document.body).appendChild(host);
       let settled = false;
       let widgetId = "";
       const finish = (callback: () => void) => {
@@ -66,10 +66,10 @@ function issueToken(siteKey: string): Promise<IssuedToken> {
   });
 }
 
-function reserveToken(siteKey: string): Promise<IssuedToken> {
+function reserveToken(siteKey: string, hostParent?: HTMLElement | null): Promise<IssuedToken> {
   if (reserved && reservedKey === siteKey) return reserved;
   reservedKey = siteKey;
-  reserved = issueToken(siteKey).catch((reason: unknown) => {
+  reserved = issueToken(siteKey, hostParent).catch((reason: unknown) => {
     reserved = null;
     reservedKey = null;
     throw reason;
@@ -78,22 +78,25 @@ function reserveToken(siteKey: string): Promise<IssuedToken> {
 }
 
 /** Issue the next token before the visitor votes or submits. */
-export function prefetchTurnstileToken(siteKey: string | null): void {
+export function prefetchTurnstileToken(siteKey: string | null, hostParent?: HTMLElement | null): void {
   if (!siteKey) return;
-  void reserveToken(siteKey).catch(() => {
+  void reserveToken(siteKey, hostParent).catch(() => {
     /* the next click will try again */
   });
 }
 
-export async function getTurnstileToken(siteKey: string | null): Promise<string | null> {
+export async function getTurnstileToken(
+  siteKey: string | null,
+  hostParent?: HTMLElement | null,
+): Promise<string | null> {
   if (!siteKey) return null;
-  const pending = reserveToken(siteKey);
+  const pending = reserveToken(siteKey, hostParent);
   reserved = null;
   reservedKey = null;
   let issued = await pending;
   if (Date.now() - issued.issuedAt > TOKEN_MAX_AGE_MS) {
-    issued = await issueToken(siteKey);
+    issued = await issueToken(siteKey, hostParent);
   }
-  prefetchTurnstileToken(siteKey);
+  prefetchTurnstileToken(siteKey, hostParent);
   return issued.token;
 }

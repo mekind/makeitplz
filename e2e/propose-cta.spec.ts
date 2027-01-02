@@ -19,6 +19,15 @@ const SEEDS = [
   ["seed-candidate-converter", "광고 없는 JSON·JWT·타임스탬프 변환기"],
 ] as const;
 
+const SECTION_TITLE = "다음에 붙일 기능, 한 줄로 제안해 주세요";
+const PLACEHOLDER = "예: 새로고침하면 칭찬해 주는 버튼";
+
+const VOTE_TOP_LIMIT = {
+  "390x844": 610,
+  "1280x800": 544,
+  "320x800": 701,
+} as const;
+
 function proposals() {
   return SEEDS.map(([id, title], index) => ({
     id,
@@ -74,50 +83,39 @@ async function setTheme(page: Page, theme: "light" | "dark"): Promise<void> {
   }, theme);
 }
 
-async function assertNoHorizontalOverflow(page: Page): Promise<void> {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
+async function visibleProposalForms(page: Page): Promise<number> {
+  return page.locator("form").evaluateAll((forms) =>
+    forms.filter((form) => {
+      const style = getComputedStyle(form);
+      const rect = form.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0 && form.querySelector('input[placeholder]');
+    }).length,
+  );
 }
 
-test("390 first screen shows the propose button and the first vote button", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockPlaza(page);
-  await page.goto("/");
-  const cta = page.getByRole("button", { name: "+ 기능 제안하기" });
-  await expect(cta).toBeVisible();
-  await expect(cta).toHaveAttribute("aria-expanded", "false");
-  const measured = await page.evaluate(() => {
-    const button = document.querySelector(".propose-cta-btn");
-    const vote = [...document.querySelectorAll("#candidates .ui-btn--vote")].find((node) =>
-      (node.textContent ?? "").includes("이거요!"),
-    );
-    if (!(button instanceof HTMLElement) || !(vote instanceof HTMLElement)) {
-      return { buttonY: -1, voteBottom: -1 };
-    }
-    const buttonRect = button.getBoundingClientRect();
-    const voteRect = vote.getBoundingClientRect();
-    return { buttonY: buttonRect.top, voteBottom: voteRect.bottom, voteY: voteRect.top, voteH: voteRect.height };
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1280, height: 800 },
+] as const) {
+  test(`${viewport.width} shows one always-open proposal section`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await mockPlaza(page);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: SECTION_TITLE })).toBeVisible();
+    const input = page.locator(".plaza-proposal input").first();
+    await expect(input).toBeVisible();
+    await expect(input).toHaveAttribute("placeholder", PLACEHOLDER);
+    await expect(input).not.toBeFocused();
+    await expect(page.getByRole("button", { name: "이거 만들어주세요" })).toBeVisible();
+    await expect(page.getByText("운영자 확인 후 광장에 공개돼요.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "+ 설명·닉네임 더 적기" })).toBeVisible();
+    expect(await visibleProposalForms(page)).toBe(1);
+    await input.fill("새로고침하면 칭찬해 주는 버튼");
+    await expect(input).toHaveValue("새로고침하면 칭찬해 주는 버튼");
   });
-  console.log(
-    `390 propose y=${measured.buttonY.toFixed(1)} vote y=${measured.voteY?.toFixed(1)} h=${measured.voteH?.toFixed(1)} bottom=${measured.voteBottom.toFixed(1)}`,
-  );
-  expect(measured.buttonY).toBeGreaterThanOrEqual(252);
-  expect(measured.buttonY).toBeLessThanOrEqual(300);
-  expect(measured.voteBottom).toBeLessThanOrEqual(844);
-});
+}
 
-test("390 propose button opens the form and focuses the title", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockPlaza(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: "+ 기능 제안하기" }).click();
-  const title = page.locator(".propose-mobile input").first();
-  await expect(page.locator(".propose-mobile")).toBeVisible();
-  await expect(title).toBeFocused();
-  await expect(page.getByRole("button", { name: "+ 기능 제안하기" })).toHaveCount(0);
-});
-
-test("390 successful submit scrolls the approval notice into view", async ({ page }) => {
+test("390 successful submit keeps the form open and shows the approval notice under the title", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockPlaza(page, true);
   await page.route("**/api/proposals", async (route) => {
@@ -132,98 +130,63 @@ test("390 successful submit scrolls the approval notice into view", async ({ pag
     });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "+ 기능 제안하기" }).click();
-  await page.locator(".propose-mobile input").first().fill("새로고침하면 칭찬해 주는 버튼");
+  const input = page.locator(".plaza-proposal input").first();
+  await input.fill("새로고침하면 칭찬해 주는 버튼");
   await page.getByRole("button", { name: "이거 만들어주세요" }).click();
-  const notice = page.locator(".plaza-notices-mobile .pending-share-notice");
-  await expect(notice).toContainText("확인 후 광장에 공개돼요");
-  await expect(page.locator(".propose-mobile")).toHaveCount(0);
-  await expect
-    .poll(async () => {
-      const box = await notice.boundingBox();
-      if (!box) return false;
-      return box.y >= 56 && box.y + box.height <= 844;
-    })
-    .toBe(true);
-});
-
-test("1280 sidebar propose title is 20px", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await mockPlaza(page);
-  await page.goto("/");
-  const title = page.locator(".plaza-side-desktop .propose h2");
-  await expect(title).toHaveText("기능 제안하기");
-  await expect(title).toBeVisible();
-  const size = await title.evaluate((node) => getComputedStyle(node).fontSize);
-  expect(size).toBe("20px");
-  const border = await page.locator(".propose-panel").evaluate((node) => {
-    const style = getComputedStyle(node);
-    return { width: style.borderTopWidth, color: style.borderTopColor };
+  const title = page.getByRole("heading", { name: SECTION_TITLE });
+  const notice = page.locator(".plaza-proposal .pending-share-notice");
+  await expect(notice).toContainText("확인 후 광장에 공개돼요. 승인되면 제안 링크를 공유할 수 있어요.");
+  await expect(input).toBeVisible();
+  const order = await page.evaluate(() => {
+    const heading = document.querySelector("#plaza-proposal-title");
+    const pending = document.querySelector(".plaza-proposal .pending-share-notice");
+    if (!(heading instanceof HTMLElement) || !(pending instanceof HTMLElement)) return false;
+    return Boolean(heading.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING);
   });
-  expect(border.width).toBe("2px");
-});
-
-test("390 has a single mobile propose entry", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockPlaza(page);
-  await page.goto("/");
-  await expect(page.getByRole("button", { name: "+ 기능 제안하기" })).toHaveCount(1);
-  await expect(page.locator(".propose-mobile-slot")).toHaveCount(1);
-  await expect(page.locator("#candidates .propose-cta-btn, #candidates .propose-entry")).toHaveCount(0);
-});
-
-test("390 focused propose form stays visible when the keyboard shrinks the viewport", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockPlaza(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: "+ 기능 제안하기" }).click();
-  const title = page.locator(".propose-mobile input").first();
-  await expect(title).toBeFocused();
-  await page.setViewportSize({ width: 390, height: 420 });
-  await expect
-    .poll(async () => {
-      return page.evaluate(() => {
-        const input = document.querySelector(".propose-mobile input");
-        const submit = document.querySelector('.propose-mobile button[type="submit"]');
-        const viewport = window.visualViewport;
-        if (!(input instanceof HTMLElement) || !(submit instanceof HTMLElement) || !viewport) return false;
-        const top = viewport.offsetTop;
-        const bottom = top + viewport.height;
-        const inputRect = input.getBoundingClientRect();
-        const submitRect = submit.getBoundingClientRect();
-        return inputRect.top >= top && inputRect.bottom <= bottom && submitRect.top >= top && submitRect.bottom <= bottom;
-      });
-    })
-    .toBe(true);
+  expect(order).toBe(true);
+  await expect(title).toBeVisible();
+  expect(await visibleProposalForms(page)).toBe(1);
 });
 
 for (const viewport of [
-  { width: 320, height: 844 },
-  { width: 360, height: 844 },
   { width: 390, height: 844 },
   { width: 1280, height: 800 },
+  { width: 320, height: 800 },
 ] as const) {
   for (const theme of ["light", "dark"] as const) {
-    test(`${viewport.width} ${theme} propose copy stays on one line without overflow`, async ({ page }) => {
+    test(`${viewport.width}x${viewport.height} ${theme} first vote button stays in the first screen`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await setTheme(page, theme);
       await mockPlaza(page);
       await page.goto("/");
-      await assertNoHorizontalOverflow(page);
-      if (viewport.width < 900) {
-        const cta = page.locator(".propose-cta-btn");
-        await expect(cta).toBeVisible();
-        const textLines = await cta.evaluate((node) => {
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          return range.getClientRects().length;
-        });
-        expect(textLines).toBe(1);
-        const clipped = await cta.evaluate((node) => node.scrollWidth - node.clientWidth);
-        expect(clipped).toBeLessThanOrEqual(1);
-      } else {
-        await expect(page.locator(".plaza-side-desktop .propose h2")).toBeVisible();
-      }
+      await page.evaluate(() => document.fonts.ready);
+      const measured = await page.evaluate(() => {
+        const vote = [...document.querySelectorAll("#candidates .ui-btn--vote")].find((node) =>
+          (node.textContent ?? "").includes("이거요!"),
+        );
+        if (!(vote instanceof HTMLElement)) return { top: -1, bottom: -1, overflow: 99, forms: 0 };
+        const rect = vote.getBoundingClientRect();
+        const forms = [...document.querySelectorAll("form")].filter((form) => {
+          const style = getComputedStyle(form);
+          const box = form.getBoundingClientRect();
+          return style.display !== "none" && box.width > 0 && box.height > 0 && Boolean(form.querySelector("input[placeholder]"));
+        }).length;
+        return {
+          top: rect.top,
+          bottom: rect.bottom,
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          forms,
+        };
+      });
+      const key = `${viewport.width}x${viewport.height}` as keyof typeof VOTE_TOP_LIMIT;
+      console.log(
+        `${viewport.width}x${viewport.height} ${theme} voteTop=${measured.top.toFixed(1)} voteBottom=${measured.bottom.toFixed(1)}`,
+      );
+      expect(measured.top).toBeGreaterThan(0);
+      expect(measured.top).toBeLessThanOrEqual(VOTE_TOP_LIMIT[key]);
+      expect(measured.bottom).toBeLessThanOrEqual(viewport.height);
+      expect(measured.overflow).toBeLessThanOrEqual(1);
+      expect(measured.forms).toBe(1);
     });
   }
 }

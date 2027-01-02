@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
   OPERATOR_LABEL,
@@ -6,11 +6,12 @@ import {
   PLAZA_LEDE,
   PLAZA_PREVIEW_BADGE,
   PROPOSAL_APPROVAL_COPY,
+  PROPOSAL_SECTION_COPY,
   PROPOSAL_TITLE_PLACEHOLDER,
 } from "@shared/copy";
 import { features } from "@/features/registry";
 import { roundTheme, roundThemeNextNote } from "@shared/themes";
-import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch, launchRoundNumber } from "@shared/week";
+import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
 import { ApiError, api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
@@ -18,7 +19,7 @@ import { reportVoteNetworkFailure } from "@/lib/referral";
 import { writeOwnerToken } from "@/lib/ownerToken";
 import { isAllZeroRound, leadingVoteIds, plazaBoardLists, splitPlazaCandidates } from "@/lib/plazaList";
 import { useToast } from "@/lib/toast";
-import { getTurnstileToken } from "@/lib/turnstile";
+import { getTurnstileToken, prefetchTurnstileToken } from "@/lib/turnstile";
 import { RulesBanner } from "@/components/RulesBanner";
 import { BuildCard } from "@/components/BuildCard";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -74,16 +75,13 @@ export function Plaza() {
   const [detail, setDetail] = useState("");
   const [name, setName] = useState("");
   const [formExtra, setFormExtra] = useState(false);
-  const [mobileFormOpen, setMobileFormOpen] = useState(false);
   const [formError, setFormError] = useState("");
   const [pending, setPending] = useState(false);
   const [reporting, setReporting] = useState<string | null>(null);
   const [seedsOpen, setSeedsOpen] = useState(true);
   const [pendingShareNotice, setPendingShareNotice] = useState(false);
   const [submittedProposalId, setSubmittedProposalId] = useState<string | null>(null);
-  const titleInputRef = useRef<HTMLInputElement>(null);
-  const pendingNoticeRef = useRef<HTMLDivElement>(null);
-  const scrollPendingRef = useRef(false);
+  const turnstileSlotRef = useRef<HTMLDivElement>(null);
   const highlight = new URLSearchParams(window.location.search).get("highlight");
 
   async function load(): Promise<void> {
@@ -134,58 +132,13 @@ export function Plaza() {
     });
   }, [highlight, home, seedsOpen, primary, moreSeeds]);
 
-  useEffect(() => {
-    if (!mobileFormOpen) return;
-    titleInputRef.current?.focus();
-  }, [mobileFormOpen]);
-
-  useEffect(() => {
-    if (!mobileFormOpen) return;
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    const revealForm = () => {
-      const input = titleInputRef.current;
-      const submit = input?.form?.querySelector<HTMLElement>('button[type="submit"]');
-      if (!input || !submit) return;
-      const headerBottom = document.querySelector(".site-header")?.getBoundingClientRect().bottom ?? 56;
-      const visibleTop = Math.max(viewport.offsetTop, headerBottom) + 8;
-      const visibleBottom = viewport.offsetTop + viewport.height - 8;
-      const submitRect = submit.getBoundingClientRect();
-      if (submitRect.bottom > visibleBottom) {
-        window.scrollBy(0, submitRect.bottom - visibleBottom);
-      }
-      const inputRect = input.getBoundingClientRect();
-      if (inputRect.top < visibleTop) {
-        window.scrollBy(0, inputRect.top - visibleTop);
-      }
-    };
-    viewport.addEventListener("resize", revealForm);
-    viewport.addEventListener("scroll", revealForm);
-    revealForm();
-    return () => {
-      viewport.removeEventListener("resize", revealForm);
-      viewport.removeEventListener("scroll", revealForm);
-    };
-  }, [mobileFormOpen]);
-
-  useEffect(() => {
-    if (!scrollPendingRef.current || !pendingShareNotice) return;
-    const node = pendingNoticeRef.current;
-    if (!node) return;
-    scrollPendingRef.current = false;
-    node.scrollIntoView({
-      block: "start",
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-    });
-  }, [pendingShareNotice]);
-
   async function onSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (!home) return;
     setFormError("");
     setPending(true);
     try {
-      const turnstileToken = await getTurnstileToken(home.turnstileSiteKey);
+      const turnstileToken = await getTurnstileToken(home.turnstileSiteKey, turnstileSlotRef.current);
       const created = await api<{
         pending: boolean;
         queued: boolean;
@@ -199,7 +152,6 @@ export function Plaza() {
       setDetail("");
       setName("");
       setFormExtra(false);
-      setMobileFormOpen(false);
       if (created.proposal?.id && created.ownerToken) {
         writeOwnerToken(created.proposal.id, created.ownerToken);
         setSubmittedProposalId(created.proposal.id);
@@ -208,7 +160,6 @@ export function Plaza() {
       }
       const approvalCopy = home.settings.requireApproval ? PROPOSAL_APPROVAL_COPY.on : PROPOSAL_APPROVAL_COPY.off;
       if (created.pending) {
-        scrollPendingRef.current = true;
         setPendingShareNotice(true);
         toast(approvalCopy);
       } else if (created.proposal) {
@@ -365,7 +316,6 @@ export function Plaza() {
   const leadTied = leaders.size > 1;
   const showLead = (filter === "all" || filter === "voting") && sort === "votes";
   const scheduleNow = data.week.voteOpen ? "week" : data.buildPhase === "shipped" ? "ship" : "deadline";
-  const roundNumber = launchRoundNumber(home.submission.weekId) ?? launchRoundNumber(home.week.id) ?? 1;
   const themeWeekId = roundTheme(home.week.id)
     ? home.week.id
     : prelaunch && roundTheme(home.submission.weekId)
@@ -373,17 +323,14 @@ export function Plaza() {
       : null;
   const theme = themeWeekId ? roundTheme(themeWeekId) : null;
   const themeNextNote = themeWeekId ? roundThemeNextNote(themeWeekId) : null;
-  const approvalHelper = home.settings.requireApproval ? PROPOSAL_APPROVAL_COPY.on : PROPOSAL_APPROVAL_COPY.off;
+  const approvalHelper = home.settings.requireApproval
+    ? PROPOSAL_SECTION_COPY.approvalOn
+    : PROPOSAL_APPROVAL_COPY.off;
   const entryCopy = prelaunch
     ? "미리 남겨 둘 수 있어요."
     : !home.week.voteOpen && !home.settings.writesFrozen
       ? "다음 회차에 올라가요."
-      : "한 줄로 남겨 주세요.";
-  const entryCta = home.settings.writesFrozen
-    ? "안내 보기"
-    : !prelaunch && home.week.voteOpen
-      ? "+ 기능 제안하기"
-      : `${roundNumber}회차에 제안하기`;
+      : null;
   const allZeroVotes = isAllZeroRound(active);
   const { boardPrimary, boardMoreSeeds } = plazaBoardLists(primary, moreSeeds, allZeroVotes, sort);
   const titlePlaceholder = PROPOSAL_TITLE_PLACEHOLDER;
@@ -426,21 +373,21 @@ export function Plaza() {
     );
   }
 
-  const formFields = (titleRef?: Ref<HTMLInputElement>) => (
+  const formFields = (
     <>
       <Field
-        ref={titleRef}
+        className="propose-title"
         label="제안"
         value={title}
         onChange={(event) => setTitle(event.target.value)}
+        onFocus={() => prefetchTurnstileToken(home.turnstileSiteKey, turnstileSlotRef.current)}
         maxLength={40}
         required
         placeholder={titlePlaceholder}
         disabled={home.settings.writesFrozen || pending}
       />
-      <p className="note">{entryCopy}</p>
       {formExtra ? (
-        <>
+        <div className="propose-extra-fields">
           <Field
             label="설명"
             value={detail}
@@ -457,19 +404,26 @@ export function Plaza() {
             placeholder="닉네임 · 비우면 익명"
             disabled={home.settings.writesFrozen || pending}
           />
-        </>
+        </div>
       ) : (
-        <button type="button" className="ui-btn ui-btn--soft" onClick={() => setFormExtra(true)}>
+        <button type="button" className="ui-btn ui-btn--soft propose-extra" onClick={() => setFormExtra(true)}>
           + 설명·닉네임 더 적기
         </button>
       )}
-      <Button variant="primary" type="submit" disabled={home.settings.writesFrozen || pending}>
+      <Button variant="primary" className="propose-submit" type="submit" disabled={home.settings.writesFrozen || pending}>
         {pending ? "올리는 중" : "이거 만들어주세요"}
       </Button>
-      {theme ? <p className="note form-theme-hint">이번 회차 주제: {theme}</p> : null}
-      {home.turnstileSiteKey ? <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p> : null}
+      <p className="propose-approval">{approvalHelper}</p>
+      {entryCopy ? <p className="note propose-status">{entryCopy}</p> : null}
+      {theme ? <p className="note form-theme-hint propose-more">이번 회차 주제: {theme}</p> : null}
+      {home.turnstileSiteKey ? (
+        <div className="propose-turnstile">
+          <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p>
+          <div className="turnstile-slot" ref={turnstileSlotRef} />
+        </div>
+      ) : null}
       {formError ? (
-        <p className="form-error" role="alert">
+        <p className="form-error propose-more" role="alert">
           {formError}
         </p>
       ) : null}
@@ -486,43 +440,24 @@ export function Plaza() {
           이 사이트, <em>다음엔 뭘 붙일까요?</em>
         </h1>
         <p className="ui-lede">{PLAZA_LEDE}</p>
-        <div className="propose-mobile-slot">
-          {mobileFormOpen ? (
-            <form className="propose-mobile" onSubmit={(event) => void onSubmit(event)}>
-              {formFields(titleInputRef)}
-              <p className="note">{approvalHelper}</p>
-              <button type="button" className="ui-btn ui-btn--soft" onClick={() => setMobileFormOpen(false)}>
-                접기
-              </button>
-            </form>
-          ) : (
-            <div className="propose-cta">
-              <Button
-                variant="primary"
-                className="propose-cta-btn"
-                aria-expanded={mobileFormOpen}
-                onClick={() => setMobileFormOpen(true)}
-              >
-                {entryCta}
-              </Button>
-              <p className="propose-cta-note">한 줄이면 충분해요. 운영자 확인 후 광장에 공개돼요.</p>
-            </div>
-          )}
-        </div>
-        <RulesBanner />
       </section>
 
-      {(home.settings.writesFrozen || (!prelaunch && !home.week.voteOpen && !home.settings.writesFrozen)) && (
-        <div className="plaza-notices plaza-notices-mobile" aria-live="polite">
-          {freezeNotes()}
-        </div>
-      )}
+      <section className="plaza-proposal" aria-labelledby="plaza-proposal-title">
+        <h2 id="plaza-proposal-title">{PROPOSAL_SECTION_COPY.title}</h2>
+        {pendingBlock()}
+        {(home.settings.writesFrozen || (!prelaunch && !home.week.voteOpen && !home.settings.writesFrozen)) && (
+          <div className="plaza-notices" aria-live="polite">
+            {freezeNotes()}
+          </div>
+        )}
+        <form className="propose-form" onSubmit={(event) => void onSubmit(event)}>
+          {formFields}
+        </form>
+      </section>
 
-      {pendingShareNotice ? (
-        <div className="plaza-notices plaza-notices-mobile" ref={pendingNoticeRef}>
-          {pendingBlock()}
-        </div>
-      ) : null}
+      <div className="plaza-rules-mobile">
+        <RulesBanner nextNote={themeNextNote} />
+      </div>
 
       {(home.previousBuilds ?? (home.previousBuild ? [home.previousBuild] : [])).map((build) => (
         <BuildCard key={build.weekId} build={build} currentWeekId={home.week.id} />
@@ -669,19 +604,7 @@ export function Plaza() {
       </Board>
 
       <aside className="plaza-side plaza-side-desktop">
-        <Panel className="propose-panel">
-          <form className="propose" onSubmit={(event) => void onSubmit(event)}>
-            <h2>기능 제안하기</h2>
-            <p className="sub">한 줄이면 충분해요. {approvalHelper}</p>
-            {(home.settings.writesFrozen || (!prelaunch && !home.week.voteOpen && !home.settings.writesFrozen)) && (
-              <div className="plaza-notices" aria-live="polite">
-                {freezeNotes()}
-              </div>
-            )}
-            {pendingBlock()}
-            {formFields()}
-          </form>
-        </Panel>
+        <RulesBanner />
 
         <Panel className="schedule">
           <h3>이번 회차 일정</h3>
