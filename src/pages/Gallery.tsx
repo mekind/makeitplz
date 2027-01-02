@@ -158,7 +158,8 @@ export function Gallery() {
       const headerHeight = header instanceof HTMLElement ? header.getBoundingClientRect().height : 56;
       const offset = headerHeight + 12;
       const layout = runner.parentElement;
-      const anchor = layout instanceof HTMLElement ? layout : runner;
+      const twoColumn = window.matchMedia("(min-width: 900px)").matches;
+      const anchor = twoColumn && layout instanceof HTMLElement ? layout : runner;
       const top = documentOffsetTop(anchor) - offset;
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
       if (keepGuestbookNicknameClear()) observer.disconnect();

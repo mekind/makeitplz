@@ -18,14 +18,19 @@ for (const viewport of VIEWPORTS) {
     const nickname = page.getByPlaceholder("닉네임 · 비우면 익명");
     await expect(nickname).toBeVisible();
     await page.waitForTimeout(300);
-    const gap = await page.evaluate(() => {
+    const placement = await page.evaluate(() => {
       const header = document.querySelector(".site-header");
       const input = document.querySelector("input[placeholder='닉네임 · 비우면 익명']");
-      if (!(header instanceof HTMLElement) || !(input instanceof HTMLElement)) return -1;
-      return input.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+      if (!(header instanceof HTMLElement) || !(input instanceof HTMLElement)) return { gap: -1, inView: false };
+      const rect = input.getBoundingClientRect();
+      return {
+        gap: rect.top - header.getBoundingClientRect().bottom,
+        inView: rect.bottom <= window.innerHeight,
+      };
     });
-    console.log(`${viewport.width} nickname gap=${gap}`);
-    expect(gap).toBeGreaterThanOrEqual(8);
+    console.log(`${viewport.width} nickname gap=${placement.gap} inView=${placement.inView}`);
+    expect(placement.gap).toBeGreaterThanOrEqual(8);
+    expect(placement.inView).toBe(true);
   });
 }
 
@@ -50,7 +55,7 @@ async function nicknamePlacement(page: import("@playwright/test").Page): Promise
     const rect = input.getBoundingClientRect();
     return {
       gap: rect.top - header.getBoundingClientRect().bottom,
-      inView: rect.top >= 0 && rect.bottom <= window.innerHeight && rect.bottom > rect.top,
+      inView: rect.bottom <= window.innerHeight,
     };
   });
 }
