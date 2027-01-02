@@ -8,6 +8,7 @@ import { featureById, featuresNotOff, type FeatureModule } from "@/features/regi
 import { OperatorBadge } from "@/components/OperatorBadge";
 import { api } from "@/lib/api";
 import { parseFeatureStatus } from "@/lib/featureStatus";
+import { peekFeatureStatusCache, writeFeatureStatusCache } from "@/lib/pageCache";
 import {
   RUNNER_SCROLL_EVENT,
   bindPendingRunnerScroll,
@@ -41,8 +42,9 @@ export function Gallery() {
   const navigationType = useNavigationType();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>("all");
-  const [offIds, setOffIds] = useState<string[]>([]);
-  const [statusState, setStatusState] = useState<"loading" | "ok" | "error">("loading");
+  const cachedOff = peekFeatureStatusCache();
+  const [offIds, setOffIds] = useState<string[]>(cachedOff ?? []);
+  const [statusState, setStatusState] = useState<"loading" | "ok" | "error">(cachedOff ? "ok" : "loading");
 
   useEffect(() => {
     void api<unknown>("/api/f/status")
@@ -50,6 +52,7 @@ export function Gallery() {
         const parsed = parseFeatureStatus(data);
         setOffIds(parsed.off);
         setStatusState(parsed.ok ? "ok" : "error");
+        if (parsed.ok) writeFeatureStatusCache(parsed.off);
       })
       .catch(() => {
         setOffIds([]);
