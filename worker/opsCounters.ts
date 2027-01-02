@@ -1,8 +1,8 @@
-import { and, count, desc, gte, lt } from "drizzle-orm";
+import { desc, gte, lt } from "drizzle-orm";
 import { REFERRAL_CHANNELS } from "../shared/referral";
 import { addDays, kstDayStartIso, kstParts } from "../shared/week";
 import { getDb } from "./db/client";
-import { referralVisits, voteFailures } from "./db/schema";
+import { referralVisits, voteFailureDays, voteFailures } from "./db/schema";
 import type { MakeItPlzEnv } from "./env";
 
 /** Hard ceiling for vote_failures rows in one KST day. */
@@ -46,19 +46,28 @@ function dayWindow(now: Date, length: number): string[] {
   return days;
 }
 
-function nextKstDayStartIso(now: Date): string {
-  const start = new Date(kstDayStartIso(now));
-  return new Date(start.getTime() + 24 * 60 * 60 * 1000).toISOString();
+function kstDay(now: Date): string {
+  const parts = kstParts(now);
+  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
 }
+
+const CLAIM_DAY = `INSERT INTO vote_failure_days (day_kst, n) VALUES (?, 1)
+ON CONFLICT(day_kst) DO UPDATE SET n = n + 1
+WHERE n < ?
+RETURNING n`;
 
 async function purgeExpired(env: MakeItPlzEnv, now: Date): Promise<void> {
   const cutoff = new Date(now.getTime() - RETENTION_MS).toISOString();
-  await getDb(env.DB).delete(voteFailures).where(lt(voteFailures.createdAt, cutoff));
+  const dayCutoff = kstDay(new Date(now.getTime() - RETENTION_MS));
+  const db = getDb(env.DB);
+  await db.delete(voteFailures).where(lt(voteFailures.createdAt, cutoff));
+  await db.delete(voteFailureDays).where(lt(voteFailureDays.dayKst, dayCutoff));
 }
 
 /**
  * Append one failure kind. Swallows every storage error.
- * Caps the KST day at VOTE_FAILURE_DAY_CAP and occasionally drops rows older than 90 days.
+ * The daily cap is one row in vote_failure_days, so a full day stays a constant read and write.
+ * Occasionally drops rows older than 90 days through the created_at index.
  */
 export async function recordVoteFailure(
   env: MakeItPlzEnv,
@@ -67,21 +76,15 @@ export async function recordVoteFailure(
   random: () => number = Math.random,
 ): Promise<void> {
   try {
-    const db = getDb(env.DB);
     if (random() < CLEANUP_CHANCE) {
       await purgeExpired(env, now);
     }
-    const start = kstDayStartIso(now);
-    const end = nextKstDayStartIso(now);
-    const counted = await db
-      .select({ n: count() })
-      .from(voteFailures)
-      .where(and(gte(voteFailures.createdAt, start), lt(voteFailures.createdAt, end)));
-    if (Number(counted[0]?.n ?? 0) >= VOTE_FAILURE_DAY_CAP) return;
-    await db.insert(voteFailures).values({
-      kind: voteFailureKind(kind),
-      createdAt: now.toISOString(),
-    });
+    const claimed = await env.DB.prepare(CLAIM_DAY).bind(kstDay(now), VOTE_FAILURE_DAY_CAP).all<{ n: number }>();
+    if (!claimed.results.length) return;
+    await env.DB.prepare("INSERT INTO vote_failures (kind, created_at) VALUES (?, ?)").bind(
+      voteFailureKind(kind),
+      now.toISOString(),
+    ).run();
   } catch {
     // Recording must never change the vote response.
   }

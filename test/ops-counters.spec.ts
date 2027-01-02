@@ -3,11 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../worker/app";
 import { getDb } from "../worker/db/client";
-import { referralVisits, voteFailures } from "../worker/db/schema";
+import { referralVisits, voteFailureDays, voteFailures } from "../worker/db/schema";
 import type { MakeItPlzEnv } from "../worker/env";
-import { VOTE_FAILURE_DAY_CAP } from "../worker/opsCounters";
+import { recordVoteFailure, VOTE_FAILURE_DAY_CAP } from "../worker/opsCounters";
 import { prepareDb } from "../worker/services";
-import { kstDayStartIso } from "../shared/week";
 import { visitChannelToCount } from "../shared/referral";
 import { createD1 } from "./d1";
 
@@ -131,23 +130,30 @@ describe("vote failure rows", () => {
     expect(failed.json?.code).toBe("turnstile_required");
   });
 
-  it("stops writing vote_failures after 2000 rows in the KST day", async () => {
-    const start = kstDayStartIso(NOW);
-    const db = getDb(env.DB);
-    const batch = Array.from({ length: VOTE_FAILURE_DAY_CAP }, () => ({
-      kind: "other",
-      createdAt: start,
-    }));
-    for (let offset = 0; offset < batch.length; offset += 100) {
-      await db.insert(voteFailures).values(batch.slice(offset, offset + 100));
+  it("records through the 2000th failure and ignores the 2001st", async () => {
+    for (let i = 0; i < VOTE_FAILURE_DAY_CAP; i += 1) {
+      await recordVoteFailure(env, "other", NOW, () => 1);
     }
-    const id = await votingProposal();
-    const secured: MakeItPlzEnv = { ...env, TURNSTILE_SECRET_KEY: "test-secret" };
-    const failed = await call(`/api/proposals/${id}/vote`, { method: "POST", body: "{}" }, secured);
-    expect(failed.status).toBe(400);
-    expect(failed.json?.code).toBe("turnstile_required");
-    const rows = await db.select().from(voteFailures);
-    expect(rows).toHaveLength(VOTE_FAILURE_DAY_CAP);
+    const db = getDb(env.DB);
+    expect(await db.select().from(voteFailures)).toHaveLength(VOTE_FAILURE_DAY_CAP);
+    expect((await db.select().from(voteFailureDays))[0]?.n).toBe(VOTE_FAILURE_DAY_CAP);
+
+    await recordVoteFailure(env, "other", NOW, () => 1);
+    expect(await db.select().from(voteFailures)).toHaveLength(VOTE_FAILURE_DAY_CAP);
+    expect((await db.select().from(voteFailureDays))[0]?.n).toBe(VOTE_FAILURE_DAY_CAP);
+  });
+
+  it("does not COUNT vote_failures while recording", async () => {
+    const queries: string[] = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = ((query: string) => {
+      queries.push(query);
+      return prepare(query);
+    }) as typeof env.DB.prepare;
+    await recordVoteFailure(env, "turnstile_failed", NOW, () => 1);
+    expect(queries.some((query) => /\bcount\s*\(/i.test(query))).toBe(false);
+    expect(queries.some((query) => query.includes("vote_failure_days"))).toBe(true);
+    expect(await getDb(env.DB).select().from(voteFailures)).toHaveLength(1);
   });
 });
 

@@ -141,8 +141,18 @@ export const referralVisits = sqliteTable(
 );
 
 /** Vote failure kind and time only. No IP, hash, proposal, or user agent. */
-export const voteFailures = sqliteTable("vote_failures", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  kind: text("kind").notNull(),
-  createdAt: text("created_at").notNull(),
+export const voteFailures = sqliteTable(
+  "vote_failures",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    kind: text("kind").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [index("vote_failures_created_at").on(table.createdAt)],
+);
+
+/** One row per KST day. n is the cap counter so recording never scans vote_failures. */
+export const voteFailureDays = sqliteTable("vote_failure_days", {
+  dayKst: text("day_kst").primaryKey(),
+  n: integer("n").notNull().default(0),
 });
