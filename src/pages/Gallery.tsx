@@ -21,19 +21,55 @@ import {
 } from "@/lib/runnerScroll";
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
+const NICKNAME_SELECTOR = "#runner input[placeholder='닉네임 · 비우면 익명']";
+
+function guestbookNickname(): HTMLElement | null {
+  const input = document.querySelector(NICKNAME_SELECTOR);
+  return input instanceof HTMLElement ? input : null;
+}
+
+function headerBottom(): number {
+  const header = document.querySelector(".site-header");
+  return header instanceof HTMLElement ? header.getBoundingClientRect().bottom : 56;
+}
+
+/** The visitor already scrolled the field away. Do not pull it back. */
+function visitorScrolledNicknameAway(): boolean {
+  const input = guestbookNickname();
+  if (!input) return false;
+  return input.getBoundingClientRect().bottom <= headerBottom();
+}
+
 /** Keep the guestbook nickname field below the sticky header after a footer jump. */
 function keepGuestbookNicknameClear(): boolean {
-  const input = document.querySelector("#runner input[placeholder='닉네임 · 비우면 익명']");
-  if (!(input instanceof HTMLElement)) return false;
-  const header = document.querySelector(".site-header");
-  const headerBottom = header instanceof HTMLElement ? header.getBoundingClientRect().bottom : 56;
+  const input = guestbookNickname();
+  if (!input) return false;
+  const bottom = headerBottom();
   const rect = input.getBoundingClientRect();
-  // The visitor already scrolled the field away. Do not pull it back.
-  if (rect.bottom <= headerBottom) return true;
-  const minTop = headerBottom + 8;
+  if (rect.bottom <= bottom) return true;
+  const minTop = bottom + 8;
   if (rect.top >= minTop) return true;
   window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - minTop), left: 0, behavior: "auto" });
   return true;
+}
+
+/** Guestbook list fetch has finished, so #runner height can settle. */
+function guestbookListReady(): boolean {
+  const list = document.querySelector("#runner ol.guest-list");
+  if (!(list instanceof HTMLOListElement)) return false;
+  return ![...list.children].some((item) => item.textContent?.includes("불러오는 중"));
+}
+
+/** Scroll #runner under the sticky header, then clear the nickname field. */
+function alignGuestbookRunner(): boolean {
+  const runner = document.getElementById("runner");
+  if (!runner) return false;
+  const header = document.querySelector(".site-header");
+  const headerHeight = header instanceof HTMLElement ? header.getBoundingClientRect().height : 56;
+  const top = runner.getBoundingClientRect().top + window.scrollY - (headerHeight + 12);
+  window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
+  keepGuestbookNicknameClear();
+  return guestbookNickname() !== null;
 }
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
@@ -137,27 +173,78 @@ export function Gallery() {
       return;
     }
     const locationKey = location.key;
+    let finished = false;
+    let aligned = false;
+    let settleFrame = 0;
+    let settleFrame2 = 0;
+    let fallback = 0;
+
+    const stop = () => {
+      finished = true;
+      window.cancelAnimationFrame(settleFrame);
+      window.cancelAnimationFrame(settleFrame2);
+      window.clearTimeout(fallback);
+      observer.disconnect();
+      resize.disconnect();
+    };
+
+    // Cards and the guestbook list can grow the page after the first jump.
+    // A previous page left at max scroll stays pinned to the new bottom while
+    // that happens, so the guestbook alignment has to run again once height settles.
+    const realignAfterSettle = () => {
+      if (finished) return;
+      if (!visitorScrolledNicknameAway()) alignGuestbookRunner();
+      // Hold the request until this final alignment. A tick re-render can
+      // restart the effect, and consuming earlier would skip the settle pass.
+      if (fromFooter) takePendingRunnerScroll(locationKey);
+      stop();
+    };
+
+    const scheduleSettle = () => {
+      if (finished || !aligned) return;
+      window.cancelAnimationFrame(settleFrame);
+      window.cancelAnimationFrame(settleFrame2);
+      const height = document.documentElement.scrollHeight;
+      settleFrame = window.requestAnimationFrame(() => {
+        settleFrame2 = window.requestAnimationFrame(() => {
+          if (finished) return;
+          if (
+            !guestbookNickname() ||
+            !guestbookListReady() ||
+            document.documentElement.scrollHeight !== height
+          ) {
+            scheduleSettle();
+            return;
+          }
+          realignAfterSettle();
+        });
+      });
+    };
+
     const frame = window.requestAnimationFrame(() => {
-      if (fromFooter && !takePendingRunnerScroll(locationKey)) return;
+      if (fromFooter && !hasPendingRunnerScrollFor(locationKey)) return;
       didLandingScroll.current = true;
       if (firstLoad) consumeDocumentFeatureLandingScroll();
-      const runner = document.getElementById("runner");
-      if (!runner) return;
-      const header = document.querySelector(".site-header");
-      const headerHeight = header instanceof HTMLElement ? header.getBoundingClientRect().height : 56;
-      const offset = headerHeight + 12;
-      const top = runner.getBoundingClientRect().top + window.scrollY - offset;
-      window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
-      if (keepGuestbookNicknameClear()) observer.disconnect();
+      aligned = alignGuestbookRunner();
+      scheduleSettle();
+      fallback = window.setTimeout(realignAfterSettle, 700);
     });
     const observer = new MutationObserver(() => {
-      if (keepGuestbookNicknameClear()) observer.disconnect();
+      if (finished) return;
+      if (!aligned) aligned = alignGuestbookRunner();
+      else keepGuestbookNicknameClear();
+      scheduleSettle();
+    });
+    const resize = new ResizeObserver(() => {
+      if (finished) return;
+      scheduleSettle();
     });
     const runner = document.getElementById("runner");
     if (runner) observer.observe(runner, { childList: true, subtree: true });
+    resize.observe(document.documentElement);
     return () => {
       window.cancelAnimationFrame(frame);
-      observer.disconnect();
+      stop();
     };
   }, [statusState, runnerScrollTick, location.key, navigationType]);
 

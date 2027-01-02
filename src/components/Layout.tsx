@@ -94,6 +94,14 @@ export function Layout() {
       resumeScrollRecording();
       return;
     }
+    if (action.type === "guestbook-bind") {
+      // Footer guestbook navigation owns the final scroll. Do not keep the
+      // previous museum offset; Gallery aligns #runner after the list lays out.
+      releaseDocumentHeight();
+      noteHistoryLocation(location.pathname, location.hash);
+      resumeScrollRecording();
+      return;
+    }
     if (action.type === "pop-restore") {
       // Reserve the saved document height before paint so a short loading
       // panel cannot clamp the restored offset on the first frame.

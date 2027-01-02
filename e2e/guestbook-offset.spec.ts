@@ -28,3 +28,48 @@ for (const viewport of VIEWPORTS) {
     expect(gap).toBeGreaterThanOrEqual(8);
   });
 }
+
+const FOOTER_STARTS = [
+  { width: 390, height: 844, path: "/" },
+  { width: 390, height: 844, path: "/gallery" },
+  { width: 360, height: 844, path: "/" },
+  { width: 360, height: 844, path: "/gallery" },
+] as const;
+
+async function nicknameGap(page: import("@playwright/test").Page): Promise<number> {
+  return page.evaluate(() => {
+    const header = document.querySelector(".site-header");
+    const input = document.querySelector("input[placeholder='닉네임 · 비우면 익명']");
+    if (!(header instanceof HTMLElement) || !(input instanceof HTMLElement)) return -1;
+    return input.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+  });
+}
+
+for (const start of FOOTER_STARTS) {
+  const place = start.path === "/" ? "plaza" : "museum";
+  test(`${start.width} ${place} footer bottom guestbook keeps nickname clear at 1s and 2s`, async ({ page }) => {
+    await page.setViewportSize({ width: start.width, height: start.height });
+    await page.goto(start.path, { waitUntil: "networkidle" });
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const max = document.documentElement.scrollHeight - window.innerHeight;
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          return max > 200 && Math.abs(window.scrollY - max) < 2;
+        }),
+      )
+      .toBe(true);
+    await page.locator(".footer-contact a", { hasText: "방명록" }).click();
+    await page.waitForURL("**/gallery/w00-guestbook");
+    const nickname = page.getByPlaceholder("닉네임 · 비우면 익명");
+    await expect(nickname).toBeVisible();
+    await page.waitForTimeout(1000);
+    const gapAt1s = await nicknameGap(page);
+    console.log(`${start.width} ${place} gap@1s=${gapAt1s}`);
+    expect(gapAt1s).toBeGreaterThanOrEqual(8);
+    await page.waitForTimeout(1000);
+    const gapAt2s = await nicknameGap(page);
+    console.log(`${start.width} ${place} gap@2s=${gapAt2s}`);
+    expect(gapAt2s).toBeGreaterThanOrEqual(8);
+  });
+}
