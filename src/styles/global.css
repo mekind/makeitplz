@@ -338,6 +338,8 @@ svg { display: block; }
 .propose-extra {
   grid-area: extra;
   justify-self: start;
+  min-width: 0;
+  max-width: 100%;
   min-height: var(--mip-touch);
   padding: 0;
   white-space: nowrap;
@@ -943,6 +945,12 @@ html[data-input-focus="1"] .pixel-roam {
     line-height: 1.45;
   }
   .plaza-proposal { padding: 6px 8px; gap: 4px; }
+  .propose-extra {
+    white-space: normal;
+    line-height: 1.25;
+    text-align: left;
+  }
+  .propose-submit { padding: 0 8px; }
   .plaza-proposal h2 {
     font-size: 15px;
     line-height: 1.2;

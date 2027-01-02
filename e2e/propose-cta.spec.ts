@@ -308,6 +308,42 @@ for (const viewport of [
   });
 }
 
+test("320 wide Korean fallback keeps the extra toggle clear of submit", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await mockPlaza(page);
+  await page.goto("/");
+  await page.addStyleTag({
+    content:
+      'html, body, button, input, textarea, h1, h2, p, summary, span { font-family: "Nanum Gothic", "Malgun Gothic", "WenQuanYi Micro Hei", sans-serif !important; }',
+  });
+  await page.evaluate(() => document.fonts.ready);
+  const toggle = page.locator(".propose-extra");
+  const submit = page.getByRole("button", { name: "이거 만들어주세요" });
+
+  async function expectSeparated(state: "collapsed" | "expanded") {
+    const toggleBox = await toggle.boundingBox();
+    const submitBox = await submit.boundingBox();
+    expect(toggleBox).not.toBeNull();
+    expect(submitBox).not.toBeNull();
+    if (!toggleBox || !submitBox) return;
+    const overlapX = Math.min(toggleBox.x + toggleBox.width, submitBox.x + submitBox.width) - Math.max(toggleBox.x, submitBox.x);
+    const overlapY = Math.min(toggleBox.y + toggleBox.height, submitBox.y + submitBox.height) - Math.max(toggleBox.y, submitBox.y);
+    console.log(
+      `320 fallback ${state} toggle=${toggleBox.x.toFixed(1)}+${toggleBox.width.toFixed(1)} submit=${submitBox.x.toFixed(1)} gap=${(submitBox.x - (toggleBox.x + toggleBox.width)).toFixed(1)}`,
+    );
+    expect(toggleBox.height).toBeGreaterThanOrEqual(44);
+    expect(submitBox.height).toBeGreaterThanOrEqual(44);
+    expect(overlapX <= 0 || overlapY <= 0).toBe(true);
+    expect(toggleBox.x + toggleBox.width).toBeLessThanOrEqual(submitBox.x);
+  }
+
+  await expect(toggle).toHaveText("+ 설명·닉네임 더 적기");
+  await expectSeparated("collapsed");
+  await toggle.click();
+  await expect(toggle).toHaveText("− 설명·닉네임 접기");
+  await expectSeparated("expanded");
+});
+
 test("leaving the plaza after proposal focus still lets guestbook request a token", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockTurnstile(page, false);
