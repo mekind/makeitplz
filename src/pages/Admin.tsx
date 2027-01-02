@@ -42,6 +42,14 @@ interface Overview {
   proposals: ProposalAdmin[];
   guestbook: GuestbookRow[];
   audit: AuditRow[];
+  ops?: {
+    days: string[];
+    visits: { id: string; days: { day: string; count: number }[] }[];
+    voteFailures: {
+      kinds: { kind: string; count: number }[];
+      recent: { kind: string; createdAt: string }[];
+    };
+  };
 }
 
 const GUESTBOOK_STATUS_LABEL: Record<GuestbookStatus, string> = {
@@ -389,6 +397,45 @@ export function Admin() {
       </section>
 
       <ReferralStats />
+
+      {data.ops ? (
+        <section className="stack referral-stats">
+          <h2>운영 집계</h2>
+          <p className="muted">최근 7일 방문과 투표 실패 · 종류와 시각만</p>
+          <div className="referral-table-wrap">
+            <table className="referral-table ops-table">
+              <thead>
+                <tr>
+                  <th scope="col">항목</th>
+                  <th scope="col">내용</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.ops.visits.map((channel) => (
+                  <tr key={channel.id}>
+                    <th scope="row">방문 {channel.id}</th>
+                    <td className="mono">
+                      {channel.days.map((entry) => `${entry.day.slice(5)} ${entry.count}`).join(" · ")}
+                    </td>
+                  </tr>
+                ))}
+                {data.ops.voteFailures.kinds.map((row) => (
+                  <tr key={row.kind}>
+                    <th scope="row">실패 {row.kind}</th>
+                    <td className="mono">{row.count}</td>
+                  </tr>
+                ))}
+                {data.ops.voteFailures.recent.map((row, index) => (
+                  <tr key={`${row.createdAt}-${index}`}>
+                    <th scope="row">최근 {row.kind}</th>
+                    <td className="mono">{formatKstMdDowTime(row.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       <section className="stack pending-queue">
         <h2>

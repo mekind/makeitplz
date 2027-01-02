@@ -139,3 +139,10 @@ export const referralVisits = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.channel, table.dayKst] })],
 );
+
+/** Vote failure kind and time only. No IP, hash, proposal, or user agent. */
+export const voteFailures = sqliteTable("vote_failures", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  kind: text("kind").notNull(),
+  createdAt: text("created_at").notNull(),
+});

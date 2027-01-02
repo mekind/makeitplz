@@ -1,21 +1,20 @@
-import { parseReferralChannel, type ReferralChannelId } from "@shared/referral";
+import { visitChannelToCount } from "@shared/referral";
 
-const SESSION_PREFIX = "makeitplz.ref.";
-
-function sessionKey(channel: ReferralChannelId): string {
-  return `${SESSION_PREFIX}${channel}`;
-}
+const VISIT_SESSION_KEY = "makeitplz.visit";
 
 /**
- * If the URL has a known `?ref=` tag, ping `/api/ref` once per browser session.
+ * Count this tab once. Known `?ref=` keeps its channel; anything else is `direct`.
  * Failures are swallowed so the page never waits on counting.
  */
 export function trackReferralVisit(): void {
   try {
-    const channel = parseReferralChannel(new URLSearchParams(window.location.search).get("ref"));
+    const channel = visitChannelToCount(
+      window.location.pathname,
+      window.location.search,
+      sessionStorage.getItem(VISIT_SESSION_KEY) === "1",
+    );
     if (!channel) return;
-    if (sessionStorage.getItem(sessionKey(channel)) === "1") return;
-    sessionStorage.setItem(sessionKey(channel), "1");
+    sessionStorage.setItem(VISIT_SESSION_KEY, "1");
     void fetch("/api/ref", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -26,5 +25,24 @@ export function trackReferralVisit(): void {
     });
   } catch {
     // ignore — counting must never break the page
+  }
+}
+
+/** Vote request never reached the server. One beacon; HTTP responses are already logged. */
+export function reportVoteNetworkFailure(): void {
+  try {
+    const body = JSON.stringify({ kind: "vote_network" });
+    const blob = new Blob([body], { type: "application/json" });
+    if (typeof navigator.sendBeacon === "function" && navigator.sendBeacon("/api/events", blob)) return;
+    void fetch("/api/events", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+      keepalive: true,
+    }).catch(() => {
+      // ignore
+    });
+  } catch {
+    // ignore
   }
 }

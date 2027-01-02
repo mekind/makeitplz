@@ -688,6 +688,7 @@ svg { display: block; }
 .referral-table thead th { color: var(--mip-muted); font-weight: 600; font-size: 12px; }
 .referral-table tbody tr:last-child th,
 .referral-table tbody tr:last-child td { border-bottom: 0; }
+.ops-table td { white-space: normal; text-align: left; }
 .tie-queue { gap: 12px; }
 .tie-banner {
   background: color-mix(in srgb, var(--mip-accent) 28%, var(--mip-surface));
