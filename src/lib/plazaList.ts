@@ -59,14 +59,13 @@ export function isAllZeroRound(candidates: ProposalView[]): boolean {
 }
 
 /**
- * When the round is all-zero, unfold "더 보기" seeds into the primary list
- * so visitors see every candidate without collapsing.
+ * Keep every launch example on the board. Votes must not fold the rest
+ * behind "더 보기".
  */
 export function plazaBoardLists(
   primary: ProposalView[],
   moreSeeds: ProposalView[],
-  allZero: boolean,
+  _allZero = false,
 ): { boardPrimary: ProposalView[]; boardMoreSeeds: ProposalView[] } {
-  if (!allZero) return { boardPrimary: primary, boardMoreSeeds: moreSeeds };
   return { boardPrimary: [...primary, ...moreSeeds], boardMoreSeeds: [] };
 }

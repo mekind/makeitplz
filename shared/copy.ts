@@ -45,6 +45,19 @@ export const GUESTBOOK_HINT = {
 export const PLAZA_LEDE =
   "기능을 제안하고 투표해 주세요. 표를 가장 많이 받은 기능은 AI 봇이 만들어 다음 주에 추가합니다.";
 
+/** 투표가 열린 1회차 광장 상태줄. */
+export const ROUND1_OPEN_STATUS =
+  "진행 중 실험 · 이번 주 1등 기능은 AI 봇이 만들어 다음 주에 추가해요";
+
+/** 후보가 없을 때 광장 빈 상태. */
+export const PLAZA_EMPTY_COPY = "아직 제안이 없어요. 첫 제안을 남겨 주세요.";
+
+/** 빈 광장에서 미리 만든 기능 카드 배지. */
+export const PLAZA_PREVIEW_BADGE = "운영자가 미리 만든 기능";
+
+/** 제안 입력칸 placeholder. */
+export const PROPOSAL_TITLE_PLACEHOLDER = "예: 새로고침하면 칭찬해 주는 버튼";
+
 /** 1회차 주제 아래 안내. 회차마다 themes.ts 의 nextNote 로 갈아끼웁니다. */
 export const ROUND_1_THEME_NEXT_NOTE =
   "회차가 갈수록 더 큰 기능을 받아요. 2회차 주제는 1/9에 공개해요.";

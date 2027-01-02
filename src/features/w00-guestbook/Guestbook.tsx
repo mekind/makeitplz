@@ -3,7 +3,7 @@ import { GUESTBOOK_HINT } from "@shared/copy";
 import type { GuestbookEntry } from "@shared/types";
 import { api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
-import { getTurnstileToken } from "@/lib/turnstile";
+import { getTurnstileToken, prefetchTurnstileToken } from "@/lib/turnstile";
 import { Button, ErrorState, FeatureShell, Field } from "@/ui";
 
 interface ListResponse {
@@ -76,6 +76,7 @@ export default function Guestbook() {
           maxLength={12}
           placeholder="닉네임 · 비우면 익명"
           onChange={(event) => setNickname(event.target.value)}
+          onFocus={() => prefetchTurnstileToken(siteKey)}
         />
         <Field
           label="한 줄"
@@ -84,6 +85,7 @@ export default function Guestbook() {
           required
           placeholder="한 줄만 적어 주세요"
           onChange={(event) => setMessage(event.target.value)}
+          onFocus={() => prefetchTurnstileToken(siteKey)}
         />
         <Button variant="primary" type="submit" disabled={pending}>
           {pending ? "남기는 중" : "남기기"}

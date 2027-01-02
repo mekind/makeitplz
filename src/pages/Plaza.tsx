@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { Link } from "react-router-dom";
-import { OPERATOR_LABEL, PLAZA_LEDE, PROPOSAL_APPROVAL_COPY } from "@shared/copy";
+import {
+  OPERATOR_LABEL,
+  PLAZA_EMPTY_COPY,
+  PLAZA_LEDE,
+  PLAZA_PREVIEW_BADGE,
+  PROPOSAL_APPROVAL_COPY,
+  PROPOSAL_TITLE_PLACEHOLDER,
+} from "@shared/copy";
+import { features } from "@/features/registry";
 import { roundTheme, roundThemeNextNote } from "@shared/themes";
 import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch, launchRoundNumber } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
@@ -69,7 +77,7 @@ export function Plaza() {
   const [formError, setFormError] = useState("");
   const [pending, setPending] = useState(false);
   const [reporting, setReporting] = useState<string | null>(null);
-  const [seedsOpen, setSeedsOpen] = useState(false);
+  const [seedsOpen, setSeedsOpen] = useState(true);
   const [pendingShareNotice, setPendingShareNotice] = useState(false);
   const [submittedProposalId, setSubmittedProposalId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -307,7 +315,9 @@ export function Plaza() {
   const entryCta = home.settings.writesFrozen ? "안내 보기" : `${roundNumber}회차에 제안하기`;
   const allZeroVotes = isAllZeroRound(active);
   const { boardPrimary, boardMoreSeeds } = plazaBoardLists(primary, moreSeeds, allZeroVotes);
-  const titlePlaceholder = theme ? `이번 회차 주제: ${theme}` : "이번 회차에 뭐가 있으면 좋겠어요?";
+  const titlePlaceholder = PROPOSAL_TITLE_PLACEHOLDER;
+  const emptyRound = active.length === 0;
+  const previewFeatures = features.filter((feature) => feature.week === 0 && feature.operatorMade);
 
   function freezeNotes() {
     return (
@@ -357,6 +367,7 @@ export function Plaza() {
         placeholder={titlePlaceholder}
         disabled={home.settings.writesFrozen || pending}
       />
+      <p className="note">{entryCopy}</p>
       {formExtra ? (
         <>
           <Field
@@ -441,31 +452,52 @@ export function Plaza() {
           <h2>
             이번 회차 후보<span className="count">{active.length}</span>
           </h2>
-          <Segmented label="정렬">
-            <Segment active={sort === "votes"} onClick={() => setSort("votes")}>
-              인기순
-            </Segment>
-            <Segment active={sort === "new"} onClick={() => setSort("new")}>
-              최신순
-            </Segment>
-          </Segmented>
+          {emptyRound ? null : (
+            <Segmented label="정렬">
+              <Segment active={sort === "votes"} onClick={() => setSort("votes")}>
+                인기순
+              </Segment>
+              <Segment active={sort === "new"} onClick={() => setSort("new")}>
+                최신순
+              </Segment>
+            </Segmented>
+          )}
         </BoardHead>
 
-        {allZeroVotes && filter !== "impossible" ? (
+        {emptyRound ? (
+          <div className="plaza-empty">
+            <EmptyState>{PLAZA_EMPTY_COPY}</EmptyState>
+            <div className="feature-list">
+              {previewFeatures.map((feature) => (
+                <Link key={feature.id} className="feature-card" to={`/gallery/${feature.id}`}>
+                  <strong>{feature.title}</strong>
+                  <span>{feature.blurb}</span>
+                  <span className="meta">
+                    <Badge tone="operator">{PLAZA_PREVIEW_BADGE}</Badge>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {!emptyRound && allZeroVotes && filter !== "impossible" ? (
           <p className="all-zero-banner" role="status">
             아직 모두 0표예요. 첫 표를 골라 주세요!
           </p>
         ) : null}
 
-        <Tabs label="상태">
-          {FILTERS.map((item) => (
-            <Tab key={item.id} active={filter === item.id} onClick={() => setFilter(item.id)}>
-              {item.label}
-            </Tab>
-          ))}
-        </Tabs>
+        {emptyRound ? null : (
+          <Tabs label="상태">
+            {FILTERS.map((item) => (
+              <Tab key={item.id} active={filter === item.id} onClick={() => setFilter(item.id)}>
+                {item.label}
+              </Tab>
+            ))}
+          </Tabs>
+        )}
 
-        {filter !== "impossible" ? (
+        {!emptyRound && filter !== "impossible" ? (
           <div className="board-rows">
             {boardPrimary.length === 0 && boardMoreSeeds.length === 0 ? <EmptyState>아직 이 상태의 제안이 없어요.</EmptyState> : null}
             {boardPrimary.map((proposal, index) => (
@@ -490,6 +522,7 @@ export function Plaza() {
           </div>
         ) : null}
 
+        {emptyRound ? null : (
         <BoardFoot>
           {boardMoreSeeds.length > 0 && filter !== "impossible" ? (
             <details open={seedsOpen} onToggle={(event) => setSeedsOpen((event.target as HTMLDetailsElement).open)}>
@@ -551,6 +584,7 @@ export function Plaza() {
             </details>
           ) : null}
         </BoardFoot>
+        )}
       </Board>
 
       <aside className="plaza-side plaza-side-desktop">

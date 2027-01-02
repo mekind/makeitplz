@@ -38,13 +38,14 @@ function keepGuestbookNicknameClear(): boolean {
   if (!(input instanceof HTMLElement)) return false;
   const header = document.querySelector(".site-header");
   const headerBottom = header instanceof HTMLElement ? header.getBoundingClientRect().bottom : 56;
-  const rect = input.getBoundingClientRect();
-  // The visitor already scrolled the field away. Do not pull it back.
-  if (rect.bottom <= headerBottom) return true;
   const minTop = headerBottom + 8;
-  if (rect.top >= minTop) return true;
+  const placed = (rect: DOMRect) => rect.top >= minTop - 0.5 && rect.bottom <= window.innerHeight + 0.5;
+  const rect = input.getBoundingClientRect();
+  if (placed(rect)) return true;
+  // Late form layout or scroll anchoring can push the field above the header.
+  // Pull it back while the footer landing is still settling.
   window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - minTop), left: 0, behavior: "auto" });
-  return true;
+  return placed(input.getBoundingClientRect());
 }
 
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
@@ -148,6 +149,24 @@ export function Gallery() {
       return;
     }
     const locationKey = location.key;
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      observer.disconnect();
+      resize.disconnect();
+      window.clearTimeout(settle);
+    };
+    const correct = () => {
+      if (stopped) return;
+      keepGuestbookNicknameClear();
+    };
+    const observer = new MutationObserver(() => {
+      correct();
+    });
+    const resize = new ResizeObserver(() => {
+      correct();
+    });
     const frame = window.requestAnimationFrame(() => {
       if (fromFooter && !takePendingRunnerScroll(locationKey)) return;
       didLandingScroll.current = true;
@@ -162,16 +181,20 @@ export function Gallery() {
       const anchor = twoColumn && layout instanceof HTMLElement ? layout : runner;
       const top = documentOffsetTop(anchor) - offset;
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
-      if (keepGuestbookNicknameClear()) observer.disconnect();
+      observer.observe(runner, { childList: true, subtree: true });
+      resize.observe(runner);
+      resize.observe(document.documentElement);
+      correct();
     });
-    const observer = new MutationObserver(() => {
-      if (keepGuestbookNicknameClear()) observer.disconnect();
-    });
+    const settle = window.setTimeout(stop, 2000);
     const runner = document.getElementById("runner");
-    if (runner) observer.observe(runner, { childList: true, subtree: true });
+    if (runner) {
+      observer.observe(runner, { childList: true, subtree: true });
+      resize.observe(runner);
+    }
     return () => {
       window.cancelAnimationFrame(frame);
-      observer.disconnect();
+      stop();
     };
   }, [statusState, runnerScrollTick, location.key, navigationType]);
 
