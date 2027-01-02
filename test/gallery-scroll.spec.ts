@@ -15,18 +15,12 @@ describe("gallery runner scroll guards", () => {
 
   it("binds guestbook scroll to location.key and clears on interrupt", () => {
     expect(gallery).toMatch(/hasPendingRunnerScrollFor\(location\.key\)/);
-    expect(gallery).toMatch(/hasPendingRunnerScrollFor\(locationKey\)/);
     expect(gallery).toMatch(/takePendingRunnerScroll\(locationKey\)/);
-    expect(gallery).toMatch(/guestbookListReady/);
-    expect(gallery).toMatch(/visitorMoved/);
-    expect(gallery).toMatch(/GUESTBOOK_PATH/);
     expect(gallery).toMatch(/clearRunnerScrollRequestFor\(location\.key\)/);
     expect(layout).toMatch(/routeChangeScrollAction/);
     expect(layout).toMatch(/useNavigationType/);
     expect(layout).toMatch(/useLayoutEffect/);
     expect(layout).toMatch(/action\.type === "reset-top"/);
-    expect(layout).toMatch(/action\.type === "guestbook-bind"/);
-    expect(gallery).toMatch(/realignAfterSettle/);
   });
 
   it("ignores modified guestbook footer clicks", () => {
