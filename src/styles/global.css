@@ -351,8 +351,15 @@ svg { display: block; }
   white-space: nowrap;
   font-size: var(--mip-text-md);
 }
-.propose-approval {
+.propose-notes {
   grid-area: note;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.propose-approval {
   margin: 0;
   color: var(--mip-ink-2);
   font-size: 12.5px;
@@ -367,6 +374,7 @@ svg { display: block; }
   grid-column: 1 / -1;
 }
 .propose-extra-fields { display: grid; gap: 8px; }
+.propose-extra-fields[hidden] { display: none; }
 .plaza-proposal .ui-input {
   height: 44px;
   border-color: var(--mip-muted);
@@ -917,10 +925,47 @@ html[data-input-focus="1"] .pixel-roam {
 
 @media (max-width: 899px) {
   .header-inner { padding: 0; width: min(var(--mip-page-max), calc(100% - 28px)); }
-  .shell { width: min(var(--mip-page-max), calc(100% - 28px)); padding: 8px 0 64px; }
-  .plaza-layout .ui-board-head { padding: 8px 12px 4px; }
-  .plaza-layout .all-zero-banner { padding: 8px 12px; }
-  .plaza-layout .ui-row { padding-top: 10px; padding-bottom: 10px; }
+  .shell { width: min(var(--mip-page-max), calc(100% - 28px)); padding: 4px 0 64px; }
+  .plaza-layout { gap: 2px; }
+  .plaza-hero { gap: 2px; }
+  .plaza-hero .hero-title {
+    font-size: 26px;
+    white-space: nowrap;
+    letter-spacing: -0.045em;
+  }
+  .plaza-hero .status-line {
+    flex-wrap: nowrap;
+    font-size: 11px;
+    gap: 4px 6px;
+  }
+  .plaza-hero .ui-lede {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .plaza-proposal { padding: 6px 8px; gap: 4px; }
+  .plaza-proposal h2 {
+    font-size: 15px;
+    line-height: 1.2;
+    white-space: nowrap;
+    letter-spacing: -0.04em;
+  }
+  .propose-notes {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: start;
+    gap: 0;
+  }
+  .propose-approval,
+  .plaza-proposal .turnstile-hint {
+    white-space: nowrap;
+    font-size: 12px;
+    line-height: 1.2;
+  }
+  .plaza-rules-mobile .rules-banner { padding: 4px 8px; }
+  .plaza-layout .ui-board-head { padding: 4px 12px 2px; }
+  .plaza-layout .all-zero-banner { padding: 6px 12px; }
+  .plaza-layout .ui-row { padding-top: 8px; padding-bottom: 8px; }
+  .plaza-layout .ui-tabs { padding-top: 0; padding-bottom: 0; }
   .site-nav a { padding: 0 8px; font-size: 14px; }
   .site-nav a.active::after { left: 8px; right: 8px; }
   .plaza-side-desktop { display: none; }
@@ -986,9 +1031,22 @@ html[data-input-focus="1"] .pixel-roam {
   .status-line { font-size: 12px; gap: 4px 6px; }
 }
 @media (max-width: 359px) {
-  .plaza-proposal { padding: 10px; }
-  .plaza-proposal h2 { font-size: 16px; }
-  .propose-approval { font-size: 12px; }
+  .plaza-hero .hero-title {
+    font-size: 22px;
+    white-space: normal;
+  }
+  .plaza-hero .status-line {
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .plaza-hero .ui-lede { font-size: 13px; }
+  .plaza-rules-mobile .rules-banner summary,
+  .plaza-rules-mobile .rules-title,
+  .plaza-rules-mobile .rules-summary { font-size: 11px; }
+  .plaza-proposal { padding: 6px; }
+  .plaza-proposal h2 { font-size: 13px; }
+  .propose-approval,
+  .plaza-proposal .turnstile-hint { font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

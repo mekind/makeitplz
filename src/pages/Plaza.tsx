@@ -391,38 +391,43 @@ export function Plaza() {
         placeholder={titlePlaceholder}
         disabled={home.settings.writesFrozen || pending}
       />
-      {formExtra ? (
-        <div className="propose-extra-fields">
-          <Field
-            label="설명"
-            value={detail}
-            onChange={(event) => setDetail(event.target.value)}
-            maxLength={140}
-            placeholder="조금만 더 설명해도 좋아요 (선택)"
-            disabled={home.settings.writesFrozen || pending}
-          />
-          <Field
-            label="닉네임"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            maxLength={16}
-            placeholder="닉네임 · 비우면 익명"
-            disabled={home.settings.writesFrozen || pending}
-          />
-        </div>
-      ) : (
-        <button type="button" className="ui-btn ui-btn--soft propose-extra" onClick={() => setFormExtra(true)}>
-          + 설명·닉네임 더 적기
-        </button>
-      )}
+      <button
+        type="button"
+        className="ui-btn ui-btn--soft propose-extra"
+        aria-expanded={formExtra}
+        aria-controls="propose-extra-fields"
+        onClick={() => setFormExtra((open) => !open)}
+      >
+        {formExtra ? "− 설명·닉네임 접기" : "+ 설명·닉네임 더 적기"}
+      </button>
+      <div id="propose-extra-fields" className="propose-extra-fields" hidden={!formExtra}>
+        <Field
+          label="설명"
+          value={detail}
+          onChange={(event) => setDetail(event.target.value)}
+          maxLength={140}
+          placeholder="조금만 더 설명해도 좋아요 (선택)"
+          disabled={home.settings.writesFrozen || pending}
+        />
+        <Field
+          label="닉네임"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={16}
+          placeholder="닉네임 · 비우면 익명"
+          disabled={home.settings.writesFrozen || pending}
+        />
+      </div>
       <Button variant="primary" className="propose-submit" type="submit" disabled={home.settings.writesFrozen || pending}>
         {pending ? "올리는 중" : "이거 만들어주세요"}
       </Button>
-      <p className="propose-approval">{approvalHelper}</p>
+      <div className="propose-notes">
+        <p className="propose-approval">{approvalHelper}</p>
+        {home.turnstileSiteKey ? <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p> : null}
+      </div>
       {entryCopy ? <p className="note propose-status">{entryCopy}</p> : null}
       {home.turnstileSiteKey ? (
         <div className="propose-turnstile">
-          <p className="turnstile-hint">가끔 사람 확인 창이 잠깐 뜰 수 있어요.</p>
           <div className="turnstile-slot" ref={turnstileSlotRef} />
         </div>
       ) : null}

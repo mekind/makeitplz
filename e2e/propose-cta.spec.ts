@@ -211,6 +211,8 @@ for (const viewport of [
       );
       expect(measured.top).toBeGreaterThan(0);
       expect(measured.top).toBeLessThanOrEqual(VOTE_TOP_LIMIT[key]);
+      if (viewport.width === 390) expect(measured.top).toBeLessThanOrEqual(575);
+      if (viewport.width === 320) expect(measured.top).toBeLessThanOrEqual(650);
       expect(measured.bottom).toBeLessThanOrEqual(viewport.height);
       expect(measured.overflow).toBeLessThanOrEqual(1);
       expect(measured.forms).toBe(1);
@@ -218,6 +220,92 @@ for (const viewport of [
       await expect(page.locator(".plaza-proposal .turnstile-hint")).toBeVisible();
     });
   }
+}
+
+test("390 extra fields toggle keeps typed values after collapse and submit", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockPlaza(page, true);
+  let posted: { detail?: string; proposerName?: string } | null = null;
+  await page.route("**/api/proposals", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
+    posted = route.request().postDataJSON() as { detail?: string; proposerName?: string };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ pending: true, queued: false }),
+    });
+  });
+  await page.goto("/");
+  const toggle = page.locator(".propose-extra");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveAttribute("aria-controls", "propose-extra-fields");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveText("− 설명·닉네임 접기");
+  await page.getByPlaceholder("조금만 더 설명해도 좋아요 (선택)").fill("새로고침할 때마다");
+  await page.getByPlaceholder("닉네임 · 비우면 익명").fill("광장손님");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveText("+ 설명·닉네임 더 적기");
+  await expect(page.locator("#propose-extra-fields")).toBeHidden();
+  await toggle.click();
+  await expect(page.getByPlaceholder("조금만 더 설명해도 좋아요 (선택)")).toHaveValue("새로고침할 때마다");
+  await expect(page.getByPlaceholder("닉네임 · 비우면 익명")).toHaveValue("광장손님");
+  await toggle.click();
+  await page.locator(".plaza-proposal input").first().fill("새로고침하면 칭찬해 주는 버튼");
+  await page.getByRole("button", { name: "이거 만들어주세요" }).click();
+  await expect(page.locator(".plaza-proposal .pending-share-notice")).toBeVisible();
+  expect(posted).toMatchObject({ detail: "새로고침할 때마다", proposerName: "광장손님" });
+});
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 320, height: 800 },
+] as const) {
+  test(`${viewport.width} fallback Korean font keeps the first vote button in range`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await mockPlaza(page);
+    await page.goto("/");
+    await page.addStyleTag({
+      content:
+        'html, body, button, input, textarea, h1, h2, p, summary, span { font-family: "WenQuanYi Micro Hei", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif !important; }',
+    });
+    await page.evaluate(() => document.fonts.ready);
+    const measured = await page.evaluate(() => {
+      const title = document.querySelector(".plaza-proposal h2");
+      const approval = document.querySelector(".propose-approval");
+      const hint = document.querySelector(".plaza-proposal .turnstile-hint");
+      const vote = [...document.querySelectorAll("#candidates .ui-btn--vote")].find((node) =>
+        (node.textContent ?? "").includes("이거요!"),
+      );
+      const lines = (node: Element | null) => {
+        if (!(node instanceof HTMLElement)) return 0;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getClientRects().length;
+      };
+      return {
+        top: vote instanceof HTMLElement ? vote.getBoundingClientRect().top : -1,
+        titleLines: lines(title),
+        approvalLines: lines(approval),
+        hintLines: lines(hint),
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    const limit = viewport.width === 390 ? 610 : 701;
+    console.log(
+      `${viewport.width} fallback voteTop=${measured.top.toFixed(1)} titleLines=${measured.titleLines} approvalLines=${measured.approvalLines}`,
+    );
+    expect(measured.titleLines).toBe(1);
+    expect(measured.approvalLines).toBe(1);
+    expect(measured.hintLines).toBe(1);
+    expect(measured.top).toBeGreaterThan(0);
+    expect(measured.top).toBeLessThanOrEqual(limit);
+    expect(measured.overflow).toBeLessThanOrEqual(1);
+  });
 }
 
 test("leaving the plaza after proposal focus still lets guestbook request a token", async ({ page }) => {
