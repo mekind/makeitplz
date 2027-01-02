@@ -58,6 +58,12 @@ export const PLAZA_PREVIEW_BADGE = "운영자가 미리 만든 기능";
 /** 제안 입력칸 placeholder. */
 export const PROPOSAL_TITLE_PLACEHOLDER = "예: 새로고침하면 칭찬해 주는 버튼";
 
+/** 광장 제안 섹션 제목과, 승인 후 공개 안내. */
+export const PROPOSAL_SECTION_COPY = {
+  title: "다음에 붙일 기능, 한 줄로 제안해 주세요",
+  approvalOn: "운영자 확인 후 광장에 공개돼요.",
+} as const;
+
 /** 1회차 주제 아래 안내. 회차마다 themes.ts 의 nextNote 로 갈아끼웁니다. */
 export const ROUND_1_THEME_NEXT_NOTE =
   "회차가 갈수록 더 큰 기능을 받아요. 2회차 주제는 1/9에 공개해요.";

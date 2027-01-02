@@ -90,10 +90,7 @@ async function mockHome(page: Page, proposals: ReturnType<typeof proposal>[]): P
 }
 
 async function proposalPlaceholder(page: Page): Promise<string> {
-  const desktop = page.locator(".plaza-side-desktop input[placeholder]");
-  if (await desktop.isVisible()) return (await desktop.getAttribute("placeholder")) ?? "";
-  await page.locator(".propose-entry").click();
-  return (await page.locator(".propose-mobile input[placeholder]").first().getAttribute("placeholder")) ?? "";
+  return (await page.locator(".plaza-proposal input[placeholder]").first().getAttribute("placeholder")) ?? "";
 }
 
 async function assertNoHorizontalOverflow(page: Page): Promise<void> {

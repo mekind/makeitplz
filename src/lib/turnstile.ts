@@ -16,6 +16,16 @@ type IssuedToken = { token: string; issuedAt: number };
 let loading: Promise<void> | null = null;
 let reserved: Promise<IssuedToken> | null = null;
 let reservedKey: string | null = null;
+let reservedHost: HTMLElement | null = null;
+
+type ActiveWidget = {
+  host: HTMLElement;
+  parent: HTMLElement;
+  widgetId: string;
+  reject: (reason: Error) => void;
+};
+
+let activeWidget: ActiveWidget | null = null;
 
 function loadScript(): Promise<void> {
   if (window.turnstile) return Promise.resolve();
@@ -35,22 +45,38 @@ function removeWidget(turnstile: TurnstileApi, widgetId: string): void {
   turnstile.remove(widgetId);
 }
 
-function issueToken(siteKey: string): Promise<IssuedToken> {
+function clearReservation(pending: Promise<IssuedToken> | null): void {
+  if (reserved !== pending) return;
+  reserved = null;
+  reservedKey = null;
+  reservedHost = null;
+}
+
+function issueToken(siteKey: string, hostParent?: HTMLElement | null): Promise<IssuedToken> {
   return loadScript().then(() => {
     const turnstile = window.turnstile;
     if (!turnstile) throw new Error("turnstile");
+    if (hostParent && hostParent.isConnected === false) throw new Error("turnstile");
     return new Promise<IssuedToken>((resolve, reject) => {
+      const parent = hostParent ?? document.body;
       const host = document.createElement("div");
       host.className = "turnstile-host";
-      document.body.appendChild(host);
+      parent.appendChild(host);
       let settled = false;
       let widgetId = "";
       const finish = (callback: () => void) => {
         if (settled) return;
         settled = true;
+        if (activeWidget?.host === host) activeWidget = null;
         callback();
         removeWidget(turnstile, widgetId);
         host.remove();
+      };
+      activeWidget = {
+        host,
+        parent,
+        widgetId: "",
+        reject: (reason) => finish(() => reject(reason)),
       };
       widgetId = turnstile.render(host, {
         sitekey: siteKey,
@@ -60,40 +86,60 @@ function issueToken(siteKey: string): Promise<IssuedToken> {
         "error-callback": () => finish(() => reject(new Error("turnstile"))),
         "timeout-callback": () => finish(() => reject(new Error("turnstile"))),
       });
+      if (activeWidget?.host === host) activeWidget.widgetId = widgetId;
       host.dataset.widget = widgetId;
       if (settled) removeWidget(turnstile, widgetId);
     });
   });
 }
 
-function reserveToken(siteKey: string): Promise<IssuedToken> {
+function reserveToken(siteKey: string, hostParent?: HTMLElement | null): Promise<IssuedToken> {
   if (reserved && reservedKey === siteKey) return reserved;
   reservedKey = siteKey;
-  reserved = issueToken(siteKey).catch((reason: unknown) => {
-    reserved = null;
-    reservedKey = null;
+  reservedHost = hostParent ?? null;
+  const pending = issueToken(siteKey, hostParent).catch((reason: unknown) => {
+    clearReservation(pending);
     throw reason;
   });
-  return reserved;
+  reserved = pending;
+  return pending;
+}
+
+/** Drop a widget rendered into a host that is leaving the page. */
+export function releaseTurnstileHost(hostParent: HTMLElement | null): void {
+  if (!hostParent) return;
+  const ownsActive = activeWidget?.parent === hostParent;
+  const ownsReserved = reservedHost === hostParent;
+  if (!ownsActive && !ownsReserved) return;
+  if (ownsActive && activeWidget) {
+    activeWidget.reject(new Error("turnstile"));
+  }
+  reserved = null;
+  reservedKey = null;
+  reservedHost = null;
 }
 
 /** Issue the next token before the visitor votes or submits. */
-export function prefetchTurnstileToken(siteKey: string | null): void {
+export function prefetchTurnstileToken(siteKey: string | null, hostParent?: HTMLElement | null): void {
   if (!siteKey) return;
-  void reserveToken(siteKey).catch(() => {
+  void reserveToken(siteKey, hostParent).catch(() => {
     /* the next click will try again */
   });
 }
 
-export async function getTurnstileToken(siteKey: string | null): Promise<string | null> {
+export async function getTurnstileToken(
+  siteKey: string | null,
+  hostParent?: HTMLElement | null,
+): Promise<string | null> {
   if (!siteKey) return null;
-  const pending = reserveToken(siteKey);
+  const pending = reserveToken(siteKey, hostParent);
   reserved = null;
   reservedKey = null;
+  reservedHost = null;
   let issued = await pending;
   if (Date.now() - issued.issuedAt > TOKEN_MAX_AGE_MS) {
-    issued = await issueToken(siteKey);
+    issued = await issueToken(siteKey, hostParent);
   }
-  prefetchTurnstileToken(siteKey);
+  prefetchTurnstileToken(siteKey, hostParent);
   return issued.token;
 }
