@@ -60,6 +60,7 @@ export function Admin() {
   const [comment, setComment] = useState("");
   const [target, setTarget] = useState<string | null>(null);
   const [token, setToken] = useState("");
+  const [locked, setLocked] = useState(false);
   const [featureIds, setFeatureIds] = useState<Record<string, string>>({});
   const [tieReasons, setTieReasons] = useState<Record<string, string>>({});
 
@@ -67,10 +68,20 @@ export function Admin() {
    * 개요만 불러옵니다. 시드·이월은 서버가 사전 런칭 주를 건너뛰며,
    * /admin 진입만으로 rollover를 돌리지 않습니다(닫힌 런칭 회차는 아래 버튼으로).
    */
-  async function load(): Promise<void> {
-    const next = await api<Overview>("/api/admin/overview");
-    setData(next);
-    setError("");
+  async function load(fromSubmit = false): Promise<void> {
+    try {
+      const next = await api<Overview>("/api/admin/overview");
+      setData(next);
+      setError("");
+      setLocked(false);
+    } catch (reasonError) {
+      if (reasonError instanceof ApiError && reasonError.status === 401) {
+        setLocked(true);
+        setError(fromSubmit ? "토큰이 맞지 않아요." : "");
+        return;
+      }
+      setError(reasonError instanceof ApiError ? reasonError.message : "관리 화면을 열지 못했어요.");
+    }
   }
 
   async function runRollover(): Promise<void> {
@@ -91,9 +102,7 @@ export function Admin() {
   }
 
   useEffect(() => {
-    void load().catch((reasonError: unknown) => {
-      setError(reasonError instanceof ApiError ? reasonError.message : "관리 화면을 열지 못했어요.");
-    });
+    void load();
   }, []);
 
   async function run(path: string, body?: unknown): Promise<void> {
@@ -136,23 +145,23 @@ export function Admin() {
     [data],
   );
 
-  if (error && !data) {
+  if ((locked || error) && !data) {
     return (
       <div className="page-head">
         <p className="kicker">ADMIN</p>
         <h1>관리</h1>
-        <p className="form-error" role="alert">
-          {error}
-        </p>
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
         <p className="muted">관리자만 들어올 수 있어요.</p>
         <form
           className="propose"
           onSubmit={(event) => {
             event.preventDefault();
             writeAdminToken(token.trim());
-            void load().catch((reasonError: unknown) => {
-              setError(reasonError instanceof ApiError ? reasonError.message : "관리 화면을 열지 못했어요.");
-            });
+            void load(true);
           }}
         >
           <label>

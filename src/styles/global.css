@@ -514,7 +514,11 @@ svg { display: block; }
 .stage-walker { position: absolute; bottom: 8px; animation: stage 6s linear infinite; }
 .guest-form { display: flex; gap: 8px; flex-wrap: wrap; }
 .guest-form .ui-field { flex: 1; min-width: 140px; }
-.guest-form input { min-width: 0; width: 100%; }
+.guest-form input {
+  min-width: 0;
+  width: 100%;
+  scroll-margin-top: calc(var(--mip-header) + 16px);
+}
 .guestbook-hint {
   max-width: 36rem;
   margin-top: var(--mip-space-3);

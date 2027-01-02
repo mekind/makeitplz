@@ -21,6 +21,18 @@ import {
 } from "@/lib/runnerScroll";
 import { EmptyState, PageHeader, Tab, Tabs } from "@/ui";
 
+/** Keep the guestbook nickname field below the sticky header after a footer jump. */
+function keepGuestbookNicknameClear(): void {
+  const input = document.querySelector("#runner input[placeholder='닉네임 · 비우면 익명']");
+  if (!(input instanceof HTMLElement)) return;
+  const header = document.querySelector(".site-header");
+  const headerBottom = header instanceof HTMLElement ? header.getBoundingClientRect().bottom : 56;
+  const minTop = headerBottom + 8;
+  const inputTop = input.getBoundingClientRect().top;
+  if (inputTop >= minTop) return;
+  window.scrollTo({ top: Math.max(0, window.scrollY + inputTop - minTop), left: 0, behavior: "auto" });
+}
+
 const FILTERS = ["all", "util", "toy", "community", "theme"] as const;
 type Filter = (typeof FILTERS)[number];
 
@@ -129,11 +141,19 @@ export function Gallery() {
       const runner = document.getElementById("runner");
       if (!runner) return;
       const header = document.querySelector(".site-header");
-      const offset = (header instanceof HTMLElement ? header.getBoundingClientRect().height : 56) + 12;
+      const headerHeight = header instanceof HTMLElement ? header.getBoundingClientRect().height : 56;
+      const offset = headerHeight + 12;
       const top = runner.getBoundingClientRect().top + window.scrollY - offset;
       window.scrollTo({ top: Math.max(0, top), left: 0, behavior: "auto" });
+      keepGuestbookNicknameClear();
     });
-    return () => window.cancelAnimationFrame(frame);
+    const observer = new MutationObserver(() => keepGuestbookNicknameClear());
+    const runner = document.getElementById("runner");
+    if (runner) observer.observe(runner, { childList: true, subtree: true });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [statusState, runnerScrollTick, location.key, navigationType]);
 
   return (
