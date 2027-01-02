@@ -9,8 +9,12 @@ declare global {
   }
 }
 
+const TOKEN_MAX_AGE_MS = 240_000;
+
+type IssuedToken = { token: string; issuedAt: number };
+
 let loading: Promise<void> | null = null;
-let reserved: Promise<string> | null = null;
+let reserved: Promise<IssuedToken> | null = null;
 let reservedKey: string | null = null;
 
 function loadScript(): Promise<void> {
@@ -26,34 +30,43 @@ function loadScript(): Promise<void> {
   return loading;
 }
 
-function issueToken(siteKey: string): Promise<string> {
+function removeWidget(turnstile: TurnstileApi, widgetId: string): void {
+  if (!widgetId || typeof turnstile.remove !== "function") return;
+  turnstile.remove(widgetId);
+}
+
+function issueToken(siteKey: string): Promise<IssuedToken> {
   return loadScript().then(() => {
     const turnstile = window.turnstile;
     if (!turnstile) throw new Error("turnstile");
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<IssuedToken>((resolve, reject) => {
       const host = document.createElement("div");
       host.className = "turnstile-host";
       document.body.appendChild(host);
       let settled = false;
+      let widgetId = "";
       const finish = (callback: () => void) => {
         if (settled) return;
         settled = true;
         callback();
+        removeWidget(turnstile, widgetId);
         host.remove();
       };
-      const widgetId = turnstile.render(host, {
+      widgetId = turnstile.render(host, {
         sitekey: siteKey,
         appearance: "interaction-only",
-        callback: (token: string) => finish(() => resolve(token)),
+        callback: (token: string) =>
+          finish(() => resolve({ token, issuedAt: Date.now() })),
         "error-callback": () => finish(() => reject(new Error("turnstile"))),
         "timeout-callback": () => finish(() => reject(new Error("turnstile"))),
       });
       host.dataset.widget = widgetId;
+      if (settled) removeWidget(turnstile, widgetId);
     });
   });
 }
 
-function reserveToken(siteKey: string): Promise<string> {
+function reserveToken(siteKey: string): Promise<IssuedToken> {
   if (reserved && reservedKey === siteKey) return reserved;
   reservedKey = siteKey;
   reserved = issueToken(siteKey).catch((reason: unknown) => {
@@ -77,7 +90,10 @@ export async function getTurnstileToken(siteKey: string | null): Promise<string 
   const pending = reserveToken(siteKey);
   reserved = null;
   reservedKey = null;
-  const token = await pending;
+  let issued = await pending;
+  if (Date.now() - issued.issuedAt > TOKEN_MAX_AGE_MS) {
+    issued = await issueToken(siteKey);
+  }
   prefetchTurnstileToken(siteKey);
-  return token;
+  return issued.token;
 }
