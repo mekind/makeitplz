@@ -60,12 +60,15 @@ export function isAllZeroRound(candidates: ProposalView[]): boolean {
 
 /**
  * Keep every launch example on the board. Votes must not fold the rest
- * behind "더 보기".
+ * behind "더 보기". 인기순 ranks the combined list, so a voted example
+ * is not stuck below featured seeds that still have fewer votes.
  */
 export function plazaBoardLists(
   primary: ProposalView[],
   moreSeeds: ProposalView[],
   _allZero = false,
+  sort: PlazaSort = "votes",
 ): { boardPrimary: ProposalView[]; boardMoreSeeds: ProposalView[] } {
-  return { boardPrimary: [...primary, ...moreSeeds], boardMoreSeeds: [] };
+  const compare = sort === "new" ? compareNew : comparePopular;
+  return { boardPrimary: [...primary, ...moreSeeds].sort(compare), boardMoreSeeds: [] };
 }
