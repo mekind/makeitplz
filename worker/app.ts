@@ -4,7 +4,7 @@ import { parseReferralChannel } from "../shared/referral";
 import { isImpossibleReason } from "../shared/types";
 import { adminAccess } from "./access";
 import { clientIp, ensureVoter, ipHash } from "./identity";
-import { HttpError, readJson, stringField, StepError, withStep, type AppEnv } from "./http";
+import { HttpError, readJson, stringField, StepError, withStep, type AppContext, type AppEnv } from "./http";
 import { consumeRateLimit } from "./rate";
 import { recordVoteFailure, voteFailureKind } from "./opsCounters";
 import { listReferralStats, recordReferralVisit } from "./referral";
@@ -173,12 +173,44 @@ app.post("/api/ref", async (c) => {
 
 const EVENT_BODY_LIMIT = 200;
 
+function rejectEventBody(): never {
+  throw new HttpError(400, "본문 형식을 확인해 주세요.", "invalid");
+}
+
+/** Reject oversized event bodies before buffering them. A missing or false Content-Length still stops at 201 bytes. */
+async function readEventBody(c: AppContext): Promise<string> {
+  const header = c.req.header("content-length");
+  if (header !== undefined) {
+    const length = Number(header);
+    if (Number.isFinite(length) && length > EVENT_BODY_LIMIT) rejectEventBody();
+  }
+  const stream = c.req.raw.body;
+  if (!stream) return "";
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > EVENT_BODY_LIMIT) {
+      await reader.cancel();
+      rejectEventBody();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 /** Client-only vote network failures. No Turnstile. Invalid bodies write nothing. */
 app.post("/api/events", async (c) => {
-  const raw = await c.req.text();
-  if (new TextEncoder().encode(raw).length > EVENT_BODY_LIMIT) {
-    throw new HttpError(400, "본문 형식을 확인해 주세요.", "invalid");
-  }
+  const raw = await readEventBody(c);
   let body: unknown;
   try {
     body = raw ? JSON.parse(raw) : null;

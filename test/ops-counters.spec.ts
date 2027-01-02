@@ -173,6 +173,45 @@ describe("visits and events", () => {
     expect(visitChannelToCount("/admin", "", false)).toBeNull();
   });
 
+  it("rejects a content-length over 200 without reading the body", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      pull() {
+        throw new Error("body should not be read");
+      },
+    });
+    const request = new Request("http://127.0.0.1/api/events", {
+      method: "POST",
+      headers: { "content-type": "application/json", "content-length": "201" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    const response = await app.request(request, undefined, env);
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code?: string }).code).toBe("invalid");
+    expect(request.bodyUsed).toBe(false);
+    expect(await getDb(env.DB).select().from(voteFailures)).toHaveLength(0);
+  });
+
+  it("rejects a large stream with no content-length and writes nothing", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("x".repeat(201)));
+        controller.close();
+      },
+    });
+    const request = new Request("http://127.0.0.1/api/events", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    expect(request.headers.get("content-length")).toBeNull();
+    const response = await app.request(request, undefined, env);
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code?: string }).code).toBe("invalid");
+    expect(await getDb(env.DB).select().from(voteFailures)).toHaveLength(0);
+  });
+
   it("accepts only vote_network and rejects bad or oversized bodies", async () => {
     const ok = await call("/api/events", {
       method: "POST",
