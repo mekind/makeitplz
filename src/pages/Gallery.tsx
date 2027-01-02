@@ -173,40 +173,22 @@ export function Gallery() {
     let settleFrame = 0;
     let settleFrame2 = 0;
     let fallback = 0;
-    let programmaticY = window.scrollY;
-    let observedHeight = document.documentElement.scrollHeight;
     let visitorMoved = false;
-    let aligning = false;
     const settleDeadline = performance.now() + 1600;
 
-    const noteProgrammaticScroll = () => {
-      programmaticY = window.scrollY;
-      observedHeight = document.documentElement.scrollHeight;
-    };
-
     const scrollWindowTo = (top: number) => {
-      aligning = true;
       window.scrollTo({ top, left: 0, behavior: "auto" });
-      noteProgrammaticScroll();
-      aligning = false;
     };
 
-    const onScroll = () => {
-      if (finished || visitorMoved || aligning) return;
-      const y = window.scrollY;
-      const height = document.documentElement.scrollHeight;
-      if (Math.abs(y - programmaticY) <= 2) {
-        observedHeight = height;
-        return;
+    // Layout clamp, anchoring, and viewport shifts also change scrollY.
+    // Only a real gesture should keep the later guestbook alignment from running.
+    const markVisitorMove = () => {
+      if (!finished) visitorMoved = true;
+    };
+    const onVisitorKey = (event: KeyboardEvent) => {
+      if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "PageUp" || event.key === "PageDown" || event.key === "Home" || event.key === "End" || event.key === " ") {
+        markVisitorMove();
       }
-      // Height growth can pin a maxed scroll to the new bottom. That is not a visitor move.
-      const pinnedToBottom =
-        height > observedHeight + 1 &&
-        Math.abs(y - (height - window.innerHeight)) < 2 &&
-        Math.abs(y - programmaticY - (height - observedHeight)) < 3;
-      if (pinnedToBottom) programmaticY = y;
-      else visitorMoved = true;
-      observedHeight = height;
     };
 
     const stop = () => {
@@ -214,7 +196,9 @@ export function Gallery() {
       window.cancelAnimationFrame(settleFrame);
       window.cancelAnimationFrame(settleFrame2);
       window.clearTimeout(fallback);
-      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("wheel", markVisitorMove);
+      window.removeEventListener("touchmove", markVisitorMove);
+      window.removeEventListener("keydown", onVisitorKey);
       observer.disconnect();
       resize.disconnect();
     };
@@ -229,19 +213,10 @@ export function Gallery() {
       return true;
     };
 
-    const alignGuestbook = () => {
-      aligning = true;
-      const placed = alignGuestbookRunner();
-      noteProgrammaticScroll();
-      aligning = false;
-      return placed;
-    };
+    const alignGuestbook = () => alignGuestbookRunner();
 
     const clearNickname = () => {
-      aligning = true;
       keepGuestbookNicknameClear();
-      noteProgrammaticScroll();
-      aligning = false;
     };
 
     // Cards and the guestbook list can grow the page after the first jump.
@@ -256,7 +231,6 @@ export function Gallery() {
       if (!visitorMoved) {
         if (guestbookLanding) alignGuestbook();
         else alignRunnerOnce();
-        noteProgrammaticScroll();
       }
       // Hold the request until this final alignment. A tick re-render can
       // restart the effect, and consuming earlier would skip the settle pass.
@@ -321,7 +295,9 @@ export function Gallery() {
     const runner = document.getElementById("runner");
     if (runner) observer.observe(runner, { childList: true, subtree: true });
     if (guestbookLanding) {
-      window.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("wheel", markVisitorMove, { passive: true });
+      window.addEventListener("touchmove", markVisitorMove, { passive: true });
+      window.addEventListener("keydown", onVisitorKey);
       resize.observe(document.documentElement);
     }
     return () => {
