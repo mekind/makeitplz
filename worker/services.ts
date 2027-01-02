@@ -38,6 +38,7 @@ import { sha256, timingSafeEqualText } from "./crypto";
 import type { MakeItPlzEnv } from "./env";
 import { HttpError, withStep } from "./http";
 import { listFeatureOffIds } from "./features/settings";
+import { listOpsCounters } from "./opsCounters";
 import { LAUNCH_CANDIDATES, WEEK0, WEEK0_FEATURES } from "./seed/data";
 import { normalizeTitle } from "./text";
 
@@ -948,6 +949,7 @@ export async function adminOverview(env: MakeItPlzEnv, devBypass: boolean, now =
       detail: row.detail,
       createdAt: row.createdAt,
     })),
+    ops: await listOpsCounters(env, now),
   };
 }
 

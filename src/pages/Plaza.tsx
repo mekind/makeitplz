@@ -12,8 +12,9 @@ import { features } from "@/features/registry";
 import { roundTheme, roundThemeNextNote } from "@shared/themes";
 import { formatCloseClock, formatKstShort, formatShipClock, isPreLaunch, launchRoundNumber } from "@shared/week";
 import type { HomeResponse, ProposalView } from "@shared/types";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { explainApiError } from "@/lib/errors";
+import { reportVoteNetworkFailure } from "@/lib/referral";
 import { writeOwnerToken } from "@/lib/ownerToken";
 import { isAllZeroRound, leadingVoteIds, plazaBoardLists, splitPlazaCandidates } from "@/lib/plazaList";
 import { useToast } from "@/lib/toast";
@@ -223,12 +224,15 @@ export function Plaza() {
           }
         : current,
     );
+    let voteRequested = false;
     try {
       const turnstileToken = await getTurnstileToken(home.turnstileSiteKey);
+      voteRequested = true;
       const result = await api<{ voted: boolean; voteCount: number }>(`/api/proposals/${proposal.id}/vote`, {
         method: "POST",
         body: JSON.stringify({ turnstileToken }),
       });
+      voteRequested = false;
       setVotes((current) => {
         const next = new Set(current);
         if (result.voted) next.add(proposal.id);
@@ -255,6 +259,7 @@ export function Plaza() {
         if (rank > 0) toast(`지금 ${rank}위 · ${voteCount}표`);
       }
     } catch (reason) {
+      if (voteRequested && !(reason instanceof ApiError)) reportVoteNetworkFailure();
       setHome(previousHome);
       setVotes(previousVotes);
       toast(explainApiError(reason, "투표하지 못했어요."));

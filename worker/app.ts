@@ -4,8 +4,9 @@ import { parseReferralChannel } from "../shared/referral";
 import { isImpossibleReason } from "../shared/types";
 import { adminAccess } from "./access";
 import { clientIp, ensureVoter, ipHash } from "./identity";
-import { HttpError, readJson, stringField, StepError, withStep, type AppEnv } from "./http";
+import { HttpError, readJson, stringField, StepError, withStep, type AppContext, type AppEnv } from "./http";
 import { consumeRateLimit } from "./rate";
+import { recordVoteFailure, voteFailureKind } from "./opsCounters";
 import { listReferralStats, recordReferralVisit } from "./referral";
 import {
   adminOverview,
@@ -82,7 +83,12 @@ app.use("*", async (c, next) => {
     return;
   }
   // /api/ref handles writes_frozen itself (always 204, never blocks the page).
-  if (!c.req.path.startsWith("/api/") || c.req.path.startsWith("/api/admin") || c.req.path === "/api/ref") {
+  if (
+    !c.req.path.startsWith("/api/") ||
+    c.req.path.startsWith("/api/admin") ||
+    c.req.path === "/api/ref" ||
+    c.req.path === "/api/events"
+  ) {
     await next();
     return;
   }
@@ -156,13 +162,69 @@ app.route("/api/f", featureRoutes);
 app.post("/api/ref", async (c) => {
   try {
     const body = await readJson(c).catch(() => ({} as Record<string, unknown>));
-    const channel = parseReferralChannel(typeof body.ref === "string" ? body.ref : c.req.query("ref"));
-    if (channel) {
-      await recordReferralVisit(c.env, channel);
-    }
+    const raw = typeof body.ref === "string" ? body.ref : c.req.query("ref");
+    const channel = parseReferralChannel(raw) ?? "direct";
+    await recordReferralVisit(c.env, channel);
   } catch {
     // ignore — counting must not surface errors
   }
+  return c.body(null, 204);
+});
+
+const EVENT_BODY_LIMIT = 200;
+
+function rejectEventBody(): never {
+  throw new HttpError(400, "본문 형식을 확인해 주세요.", "invalid");
+}
+
+/** Reject oversized event bodies before buffering them. A missing or false Content-Length still stops at 201 bytes. */
+async function readEventBody(c: AppContext): Promise<string> {
+  const header = c.req.header("content-length");
+  if (header !== undefined) {
+    const length = Number(header);
+    if (Number.isFinite(length) && length > EVENT_BODY_LIMIT) rejectEventBody();
+  }
+  const stream = c.req.raw.body;
+  if (!stream) return "";
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > EVENT_BODY_LIMIT) {
+      await reader.cancel();
+      rejectEventBody();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/** Client-only vote network failures. No Turnstile. Invalid bodies write nothing. */
+app.post("/api/events", async (c) => {
+  const raw = await readEventBody(c);
+  let body: unknown;
+  try {
+    body = raw ? JSON.parse(raw) : null;
+  } catch {
+    throw new HttpError(400, "본문 형식을 확인해 주세요.", "invalid");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpError(400, "본문 형식을 확인해 주세요.", "invalid");
+  }
+  const kind = (body as { kind?: unknown }).kind;
+  if (kind !== "vote_network") {
+    throw new HttpError(400, "본문 형식을 확인해 주세요.", "invalid");
+  }
+  await recordVoteFailure(c.env, "vote_network");
   return c.body(null, 204);
 });
 
@@ -216,13 +278,29 @@ app.get("/api/proposals/:id/mine", async (c) => {
   return c.json({ proposal: await readOwnedProposal(c.env, c.req.param("id"), token) });
 });
 
+async function noteVoteFailure(c: { env: AppEnv["Bindings"]; executionCtx: { waitUntil: (promise: Promise<unknown>) => void } }, code: string): Promise<void> {
+  const task = recordVoteFailure(c.env, voteFailureKind(code));
+  try {
+    c.executionCtx.waitUntil(task);
+  } catch {
+    await task;
+  }
+}
+
 app.post("/api/proposals/:id/vote", async (c) => {
-  const body = await readJson(c);
-  await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
-  const voterIp = await ipHash(c);
-  await consumeRateLimit(c.env.DB, "vote", voterIp, voteRateRules(new Date()));
-  const voterHash = await ensureVoter(c);
-  return c.json(await toggleVote(c.env, c.req.param("id"), voterHash, voterIp));
+  try {
+    const body = await readJson(c);
+    await verifyTurnstile(c.env, stringField(body, "turnstileToken"), clientIp(c));
+    const voterIp = await ipHash(c);
+    await consumeRateLimit(c.env.DB, "vote", voterIp, voteRateRules(new Date()));
+    const voterHash = await ensureVoter(c);
+    return c.json(await toggleVote(c.env, c.req.param("id"), voterHash, voterIp));
+  } catch (error) {
+    if (error instanceof HttpError) {
+      await noteVoteFailure(c, error.code);
+    }
+    throw error;
+  }
 });
 
 app.post("/api/proposals/:id/report", async (c) => {
