@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const NEEDLES = ["github", "mekind"];
+const DIST_NEEDLES = ["ADMIN_TOKEN", "ADMIN_DEV_BYPASS", "Access JWT", "ENVIRONMENT="];
 const SKIP_EXT = new Set([
   ".png",
   ".jpg",
@@ -69,6 +70,26 @@ async function scanFile(file, hits) {
       from = at + needle.length;
     }
   }
+  if (isDistFile(file)) {
+    for (const needle of DIST_NEEDLES) {
+      let from = 0;
+      while (from < text.length) {
+        const at = text.indexOf(needle, from);
+        if (at === -1) break;
+        const line = text.slice(0, at).split("\n").length;
+        hits.push(`${file}:${line}: ${needle}`);
+        from = at + needle.length;
+      }
+    }
+  }
+}
+
+/**
+ * @param {string} file
+ */
+function isDistFile(file) {
+  const normalized = file.split(path.sep).join("/");
+  return normalized === "dist" || normalized.startsWith("dist/") || normalized.includes("/dist/");
 }
 
 async function main() {
