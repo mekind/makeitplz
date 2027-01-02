@@ -373,6 +373,9 @@ describe("feature kit — client hide + LLM guard", () => {
     expect(CONTACT.threadsDm.label).not.toMatch(/\bDM\b/);
     expect(CONTACT.xDm.href).toBe("https://x.com/makeitplzsite");
     expect(CONTACT.threadsDm.href).toBe("https://www.threads.net/@makeitplzsite");
+    expect(CONTACT.kind).toBe("email");
+    expect(CONTACT.href).toBe("mailto:makeitplzsite@gmail.com");
+    expect(CONTACT.deletionLabel).toBe("makeitplzsite@gmail.com");
   });
 
   it("keeps footer privacy copy and groups phrases that must not break", () => {

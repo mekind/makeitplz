@@ -14,14 +14,10 @@ import {
   weekTimesFromMondayId,
 } from "./week";
 
-/** 공개 저장소. VITE_SOURCE_URL 이 있으면 프론트에서 그걸 우선합니다. */
-
-export const DEFAULT_SOURCE_URL = "https://github.com/mekind/makeitplz";
-
-/** 의견·문의 창구. GitHub Issues 링크를 바꿨거나 채널을 바꾸려면 여기를 수정하세요. */
+/** 의견·문의 창구. 메일 주소를 바꾸려면 여기를 수정하세요. */
 export const CONTACT = {
-  kind: "github-issues" as const,
-  href: "https://github.com/mekind/makeitplz/issues",
+  kind: "email" as const,
+  href: "mailto:makeitplzsite@gmail.com",
   label: "의견·문의",
   guestbook: {
     label: "방명록",
@@ -37,7 +33,7 @@ export const CONTACT = {
   },
   /** 삭제·정정 요청용. 링크는 href와 동일합니다. */
   deletionLead: "삭제 요청:",
-  deletionLabel: "GitHub Issues",
+  deletionLabel: "makeitplzsite@gmail.com",
 } as const;
 
 /** 방명록 입력 안내. requireApproval 에 따라 공개 안내를 붙입니다. */
