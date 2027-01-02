@@ -18,6 +18,8 @@ describe("gallery runner scroll guards", () => {
     expect(gallery).toMatch(/hasPendingRunnerScrollFor\(locationKey\)/);
     expect(gallery).toMatch(/takePendingRunnerScroll\(locationKey\)/);
     expect(gallery).toMatch(/guestbookListReady/);
+    expect(gallery).toMatch(/visitorMoved/);
+    expect(gallery).toMatch(/GUESTBOOK_PATH/);
     expect(gallery).toMatch(/clearRunnerScrollRequestFor\(location\.key\)/);
     expect(layout).toMatch(/routeChangeScrollAction/);
     expect(layout).toMatch(/useNavigationType/);

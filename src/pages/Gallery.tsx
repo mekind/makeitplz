@@ -11,6 +11,7 @@ import { parseFeatureStatus } from "@/lib/featureStatus";
 import { peekFeatureStatusCache, writeFeatureStatusCache } from "@/lib/pageCache";
 import {
   RUNNER_SCROLL_EVENT,
+  GUESTBOOK_PATH,
   bindPendingRunnerScroll,
   canDocumentFeatureLandingScroll,
   clearRunnerScrollRequestFor,
@@ -31,13 +32,6 @@ function guestbookNickname(): HTMLElement | null {
 function headerBottom(): number {
   const header = document.querySelector(".site-header");
   return header instanceof HTMLElement ? header.getBoundingClientRect().bottom : 56;
-}
-
-/** The visitor already scrolled the field away. Do not pull it back. */
-function visitorScrolledNicknameAway(): boolean {
-  const input = guestbookNickname();
-  if (!input) return false;
-  return input.getBoundingClientRect().bottom <= headerBottom();
 }
 
 /** Keep the guestbook nickname field below the sticky header after a footer jump. */
@@ -173,19 +167,81 @@ export function Gallery() {
       return;
     }
     const locationKey = location.key;
+    const guestbookLanding = fromFooter || location.pathname === GUESTBOOK_PATH;
     let finished = false;
     let aligned = false;
     let settleFrame = 0;
     let settleFrame2 = 0;
     let fallback = 0;
+    let programmaticY = window.scrollY;
+    let observedHeight = document.documentElement.scrollHeight;
+    let visitorMoved = false;
+    let aligning = false;
+    const settleDeadline = performance.now() + 1600;
+
+    const noteProgrammaticScroll = () => {
+      programmaticY = window.scrollY;
+      observedHeight = document.documentElement.scrollHeight;
+    };
+
+    const scrollWindowTo = (top: number) => {
+      aligning = true;
+      window.scrollTo({ top, left: 0, behavior: "auto" });
+      noteProgrammaticScroll();
+      aligning = false;
+    };
+
+    const onScroll = () => {
+      if (finished || visitorMoved || aligning) return;
+      const y = window.scrollY;
+      const height = document.documentElement.scrollHeight;
+      if (Math.abs(y - programmaticY) <= 2) {
+        observedHeight = height;
+        return;
+      }
+      // Height growth can pin a maxed scroll to the new bottom. That is not a visitor move.
+      const pinnedToBottom =
+        height > observedHeight + 1 &&
+        Math.abs(y - (height - window.innerHeight)) < 2 &&
+        Math.abs(y - programmaticY - (height - observedHeight)) < 3;
+      if (pinnedToBottom) programmaticY = y;
+      else visitorMoved = true;
+      observedHeight = height;
+    };
 
     const stop = () => {
       finished = true;
       window.cancelAnimationFrame(settleFrame);
       window.cancelAnimationFrame(settleFrame2);
       window.clearTimeout(fallback);
+      window.removeEventListener("scroll", onScroll);
       observer.disconnect();
       resize.disconnect();
+    };
+
+    const alignRunnerOnce = () => {
+      const runner = document.getElementById("runner");
+      if (!runner) return false;
+      const header = document.querySelector(".site-header");
+      const headerHeight = header instanceof HTMLElement ? header.getBoundingClientRect().height : 56;
+      const top = runner.getBoundingClientRect().top + window.scrollY - (headerHeight + 12);
+      scrollWindowTo(Math.max(0, top));
+      return true;
+    };
+
+    const alignGuestbook = () => {
+      aligning = true;
+      const placed = alignGuestbookRunner();
+      noteProgrammaticScroll();
+      aligning = false;
+      return placed;
+    };
+
+    const clearNickname = () => {
+      aligning = true;
+      keepGuestbookNicknameClear();
+      noteProgrammaticScroll();
+      aligning = false;
     };
 
     // Cards and the guestbook list can grow the page after the first jump.
@@ -193,7 +249,15 @@ export function Gallery() {
     // that happens, so the guestbook alignment has to run again once height settles.
     const realignAfterSettle = () => {
       if (finished) return;
-      if (!visitorScrolledNicknameAway()) alignGuestbookRunner();
+      if (guestbookLanding && !guestbookListReady() && performance.now() < settleDeadline) {
+        fallback = window.setTimeout(realignAfterSettle, 100);
+        return;
+      }
+      if (!visitorMoved) {
+        if (guestbookLanding) alignGuestbook();
+        else alignRunnerOnce();
+        noteProgrammaticScroll();
+      }
       // Hold the request until this final alignment. A tick re-render can
       // restart the effect, and consuming earlier would skip the settle pass.
       if (fromFooter) takePendingRunnerScroll(locationKey);
@@ -201,13 +265,17 @@ export function Gallery() {
     };
 
     const scheduleSettle = () => {
-      if (finished || !aligned) return;
+      if (finished || !aligned || !guestbookLanding) return;
       window.cancelAnimationFrame(settleFrame);
       window.cancelAnimationFrame(settleFrame2);
       const height = document.documentElement.scrollHeight;
       settleFrame = window.requestAnimationFrame(() => {
         settleFrame2 = window.requestAnimationFrame(() => {
           if (finished) return;
+          if (visitorMoved) {
+            realignAfterSettle();
+            return;
+          }
           if (
             !guestbookNickname() ||
             !guestbookListReady() ||
@@ -225,23 +293,37 @@ export function Gallery() {
       if (fromFooter && !hasPendingRunnerScrollFor(locationKey)) return;
       didLandingScroll.current = true;
       if (firstLoad) consumeDocumentFeatureLandingScroll();
-      aligned = alignGuestbookRunner();
-      scheduleSettle();
-      fallback = window.setTimeout(realignAfterSettle, 700);
+      if (guestbookLanding) {
+        aligned = alignGuestbook();
+        scheduleSettle();
+        fallback = window.setTimeout(realignAfterSettle, 700);
+        return;
+      }
+      aligned = alignRunnerOnce();
+      if (aligned) stop();
     });
     const observer = new MutationObserver(() => {
       if (finished) return;
-      if (!aligned) aligned = alignGuestbookRunner();
-      else keepGuestbookNicknameClear();
+      if (!guestbookLanding) {
+        if (alignRunnerOnce()) stop();
+        return;
+      }
+      if (visitorMoved) return;
+      if (!aligned) {
+        aligned = alignGuestbook();
+      } else clearNickname();
       scheduleSettle();
     });
     const resize = new ResizeObserver(() => {
-      if (finished) return;
+      if (finished || !guestbookLanding) return;
       scheduleSettle();
     });
     const runner = document.getElementById("runner");
     if (runner) observer.observe(runner, { childList: true, subtree: true });
-    resize.observe(document.documentElement);
+    if (guestbookLanding) {
+      window.addEventListener("scroll", onScroll, { passive: true });
+      resize.observe(document.documentElement);
+    }
     return () => {
       window.cancelAnimationFrame(frame);
       stop();
